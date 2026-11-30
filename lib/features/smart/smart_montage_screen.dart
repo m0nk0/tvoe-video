@@ -225,8 +225,9 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
     }
   }
 
-  // ==========================================
+    // ==========================================
   // ✅ Срез B: лист «что не нравится?» → мутация выбранных генов
+  //    Скролл контента + закреплённая CTA: без overflow в альбомной
   // ==========================================
   Future<Set<String>?> _openDislikeSheet() {
     const genes = <String, String>{
@@ -244,84 +245,104 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
     return showModalBottomSheet<Set<String>>(
       context: context,
       backgroundColor: AppColors.surface,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '👎 Что не нравится?',
-                  style: GoogleFonts.unbounded(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Отметь — пересоберём только это. Остальное сохраним.',
-                  style: GoogleFonts.manrope(
-                      fontSize: 12, color: AppColors.textMuted, height: 1.3),
-                ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: genes.entries.map((e) {
-                    final on = selected.contains(e.key);
-                    return FilterChip(
-                      label: Text(e.value),
-                      selected: on,
-                      onSelected: (v) => setSheet(() {
-                        v ? selected.add(e.key) : selected.remove(e.key);
-                      }),
-                      selectedColor: AppColors.primary,
-                      backgroundColor: AppColors.surfaceLight,
-                      labelStyle: GoogleFonts.manrope(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: on ? Colors.white : AppColors.textSecondary,
+        builder: (ctx, setSheet) {
+          final maxH = MediaQuery.of(ctx).size.height * 0.85;
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxH),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // ✅ скроллящаяся часть: заголовок + чипы
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '👎 Что не нравится?',
+                            style: GoogleFonts.unbounded(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Отметь — пересоберём только это. Остальное сохраним.',
+                            style: GoogleFonts.manrope(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                                height: 1.3),
+                          ),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: genes.entries.map((e) {
+                              final on = selected.contains(e.key);
+                              return FilterChip(
+                                label: Text(e.value),
+                                selected: on,
+                                onSelected: (v) => setSheet(() {
+                                  v ? selected.add(e.key) : selected.remove(e.key);
+                                }),
+                                selectedColor: AppColors.primary,
+                                backgroundColor: AppColors.surfaceLight,
+                                labelStyle: GoogleFonts.manrope(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: on ? Colors.white : AppColors.textSecondary,
+                                ),
+                                side: BorderSide(
+                                  color: on
+                                      ? AppColors.primary
+                                      : AppColors.primary.withValues(alpha: 0.3),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12)),
+                              );
+                            }).toList(),
+                          ),
+                        ],
                       ),
-                      side: BorderSide(
-                        color: on
-                            ? AppColors.primary
-                            : AppColors.primary.withValues(alpha: 0.3),
-                      ),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: selected.isEmpty
-                        ? null
-                        : () => Navigator.pop(ctx, selected),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                    icon: const Icon(Icons.casino, size: 18),
-                    label: Text(
-                      'Пересобрать с учётом',
-                      style: GoogleFonts.manrope(
-                          fontSize: 14, fontWeight: FontWeight.w700),
                     ),
                   ),
-                ),
-              ],
+                  // ✅ CTA всегда видна, не уезжает за скролл
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: selected.isEmpty
+                            ? null
+                            : () => Navigator.pop(ctx, selected),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.casino, size: 18),
+                        label: Text(
+                          'Пересобрать с учётом',
+                          style: GoogleFonts.manrope(
+                              fontSize: 14, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
