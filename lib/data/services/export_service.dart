@@ -9,16 +9,16 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:gal/gal.dart';
 
+import '../../core/license/license_config.dart';
 import '../../core/utils/live_motion.dart';
 import '../../core/utils/overlay_render.dart';
 import '../../core/utils/photo_fit.dart';
-import '../models/keyframe.dart';       // ✅ Кейфреймы (под-срез 1)
+import '../models/keyframe.dart';
 import '../models/photo_layer.dart';
 import '../models/text_layer.dart';
 import '../models/video_project.dart';
 import '../models/video_format.dart';
 
-/// Результат экспорта
 class ExportResult {
   final String videoPath;
   final bool hasAudio;
@@ -31,9 +31,6 @@ class ExportResult {
   });
 }
 
-// ==========================================
-// ✅ Hardening: пресеты качества экспорта
-// ==========================================
 enum ExportQuality { low, medium, high }
 
 extension ExportQualityX on ExportQuality {
@@ -60,24 +57,16 @@ extension ExportQualityX on ExportQuality {
   }
 }
 
-/// Сервис экспорта проекта в MP4 видео / GIF / PNG-обложку.
-/// Видео кодируется нативным Android MediaCodec, звук — MediaExtractor + AAC + MediaMuxer.
-/// Никаких сторонних плагинов для рендера.
 class ExportService {
   static const int _defaultFps = 30;
-
-  /// Канал нативного экспортёра (MainActivity.kt / VideoEncoder.kt / AudioMuxer.kt / GifEncoder.kt)
   static const MethodChannel _channel =
       MethodChannel('com.tvoymagazine.tvoe_video/exporter');
 
-  /// Последняя ошибка — чтобы UI показал реальную причину, а не «отменён»
   static String? lastError;
 
-  /// Кэш декодированных фото. Рендер идёт последовательно, поэтому 3 хватает.
   static final Map<String, ui.Image> _imageCache = {};
   static const int _maxCachedImages = 3;
 
-  // ✅ Hardening: битрейт зависит от fps и пресета качества
   static int _bitrateFor(int width, int height, int fps, ExportQuality quality) {
     final b = (width * height * fps * 0.12 * quality.multiplier).round();
     return b.clamp(1500000, 20000000);
@@ -143,7 +132,7 @@ class ExportService {
   }
 
   // ==========================================
-  // ✅ Экспорт MP4: качество + fps настраиваемые
+  // ✅ Экспорт MP4: 720p free / до 4K pro (читает LicenseConfig)
   // ==========================================
   static Future<ExportResult?> exportVideo({
     required VideoProject project,
@@ -162,8 +151,12 @@ class ExportService {
     }
 
     final fmt = format ?? project.format;
-    final width = fmt.width;
-    final height = fmt.height;
+
+    // ✅ Ограничение разрешения: free = 720p, pro = без лимита
+    final maxSide = LicenseConfig.maxExportSide;
+    final scale = (maxSide / math.max(fmt.width, fmt.height)).clamp(0.0, 1.0);
+    final width = (fmt.width * scale).round();
+    final height = (fmt.height * scale).round();
 
     final appDir = await getApplicationDocumentsDirectory();
     final timestamp = DateTime.now().millisecondsSinceEpoch;
@@ -239,10 +232,6 @@ class ExportService {
     }
   }
 
-  // ==========================================
-  // ✅ ШАГ 1: нативный рендер видео
-  // Flutter Canvas → RGBA → MediaCodec H.264
-  // ==========================================
   static Future<String?> _renderSilentVideo({
     required VideoProject project,
     required int width,
@@ -338,10 +327,6 @@ class ExportService {
     }
   }
 
-  // ==========================================
-  // ✅ ШАГ 2: нативное микширование звука
-  // MP3 → PCM (громкость/задержка/фейд/обрезка) → AAC → MediaMuxer
-  // ==========================================
   static Future<bool> _mixWithAudio({
     required String videoPath,
     required String audioPath,
@@ -437,6 +422,11 @@ class ExportService {
       );
     }
 
+    // ✅ Водяной знак (free-версия, читает LicenseConfig)
+    if (LicenseConfig.watermarkEnabled) {
+      _paintWatermark(canvas, width, height);
+    }
+
     final picture = recorder.endRecording();
     ui.Image? image;
     try {
@@ -459,7 +449,6 @@ class ExportService {
   }) async {
     final currentPhoto = project.photos[currentSegmentIndex];
 
-    // ✅ Кэш вместо декодирования JPEG на каждый кадр
     final uiImage = await _loadImage(currentPhoto.imagePath);
     if (uiImage == null) return;
 
@@ -479,7 +468,6 @@ class ExportService {
       offsetY: currentPhoto.offsetY,
     );
 
-    // 🎬 Ken Burns + Cinematic с интенсивностью
     final elapsedMsForMotion = frameProgress * currentPhoto.durationMilliseconds;
     final motionT = currentPhoto.durationMilliseconds > 0
         ? (elapsedMsForMotion / currentPhoto.durationMilliseconds).clamp(0.0, 1.0)
@@ -510,7 +498,6 @@ class ExportService {
 
     double entranceOpacity = 1.0;
 
-    // ✅ Кейфреймы: семплируем момент и трансформируем вокруг центра
     final kt = sampleKeyframes(currentPhoto.keyframes, elapsedMs);
 
     canvas.save();
@@ -596,9 +583,6 @@ class ExportService {
       }
     }
 
-    // ==========================================
-    // Переход (фото рисуется в liveDst с учётом Ken Burns + Cinematic)
-    // ==========================================
     switch (currentPhoto.transition) {
       case TransitionType.none:
         canvas.drawImageRect(uiImage, srcRect, liveDst, photoPaint(1.0));
@@ -922,9 +906,36 @@ class ExportService {
   }
 
   // ==========================================
-  // ✅ GIF-экспорт: ВЕСЬ клип сжимается в ≤10 с (ускорение),
-  //    все кадры входят в GIF, ничего не обрезается
+  // ✅ Водяной знак (читает LicenseConfig.watermarkText)
   // ==========================================
+  static void _paintWatermark(Canvas canvas, int width, int height) {
+    final fontSize = (height * 0.03).clamp(16.0, 48.0);
+    final textStyle = TextStyle(
+      color: Colors.white.withOpacity(0.5),
+      fontSize: fontSize,
+      fontWeight: FontWeight.w600,
+      shadows: [
+        Shadow(
+          color: Colors.black.withOpacity(0.8),
+          blurRadius: 4,
+          offset: const Offset(1, 1),
+        ),
+      ],
+    );
+
+    final textPainter = TextPainter(
+      text: TextSpan(text: LicenseConfig.watermarkText, style: textStyle),
+      textDirection: TextDirection.ltr,
+    );
+
+    textPainter.layout();
+
+    final x = width - textPainter.width - 24;
+    final y = height - textPainter.height - 24;
+
+    textPainter.paint(canvas, Offset(x, y));
+  }
+
   static Future<String?> exportGif({
     required VideoProject project,
     VideoFormat? format,
@@ -951,7 +962,6 @@ class ExportService {
         : 'tvoe_gif_$ts';
     final path = '${appDir.path}/$base.gif';
 
-    // ✅ Весь проект сжимается в maxSec: шаг = totalMs / totalFrames
     final double totalMs = project.totalDurationMs.toDouble();
     final double targetMs = math.min(totalMs, maxSec * 1000.0);
     final int totalFrames = (targetMs / 1000 * fps).ceil();
@@ -1002,7 +1012,6 @@ class ExportService {
           acc += d;
         }
 
-        // ✅ Диагностика: логируем смену сегмента
         if (seg != lastLoggedSeg) {
           print('🎞 GIF: кадр $f → сегмент $seg (t=${tMs.toStringAsFixed(0)}мс)');
           lastLoggedSeg = seg;
@@ -1046,9 +1055,6 @@ class ExportService {
     }
   }
 
-  // ==========================================
-  // ✅ Cover: рендер одного кадра в PNG (превью для галереи/шеринга)
-  // ==========================================
   static Future<String?> exportCover({
     required VideoProject project,
     required int photoIndex,
@@ -1077,7 +1083,6 @@ class ExportService {
         Rect.fromLTWH(0, 0, fmt.width.toDouble(), fmt.height.toDouble()),
         Paint()..color = Colors.black,
       );
-      // кадр на середине движения: Ken Burns/Cinematic в лучшей фазе
       await _paintPhotoWithTransition(
         canvas,
         project,

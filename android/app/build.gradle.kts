@@ -24,9 +24,7 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         
-        ndk {
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
-        }
+        // ✅ УБРАНО: ndk { abiFilters } мешает split-per-abi сборке
     }
 
     // ✅ ФИКС 2: Современный синтаксис packaging (вместо устаревшего packagingOptions)
@@ -51,6 +49,16 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    // ✅ ФИКС 4: Split-per-ABI для облегчённых APK (arm64/armv7/x86_64 отдельно)
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86_64")
+            isUniversalApk = true
+        }
+    }
 }
 
 kotlin {
@@ -63,7 +71,7 @@ flutter {
     source = "../.."
 }
 
-// ✅ ФИКС 4: Отключаем превращение предупреждений Java в ошибки (лечит just_audio)
+// ✅ ФИКС 5: Отключаем превращение предупреждений Java в ошибки (лечит just_audio)
 tasks.withType<JavaCompile> {
     options.compilerArgs.add("-Xlint:-options")
 }

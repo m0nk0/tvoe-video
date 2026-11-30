@@ -1,11 +1,15 @@
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'; // ✅ kDebugMode для dev-переключателя
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/license/license_config.dart';
 import '../../core/theme/colors.dart';
 import '../../data/models/video_format.dart';
 import '../../data/models/video_project.dart';
@@ -20,6 +24,46 @@ class ExportScreen extends StatefulWidget {
   State<ExportScreen> createState() => _ExportScreenState();
 }
 
+// ==========================================
+// 💳 Плашка лицензирования: Free/Pro (модульная, читает LicenseConfig)
+// ==========================================
+class _LicenseBadge extends StatelessWidget {
+  const _LicenseBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final isPro = LicenseConfig.isPro;
+    final bg = isPro ? Colors.green : Colors.orange;
+    final icon = isPro ? Icons.workspace_premium : Icons.info_outline;
+    final text = isPro ? 'Pro: без водяного знака, до 4K' : 'Free: 720p + водяной знак';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: bg.withOpacity(0.3)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: bg),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ExportScreenState extends State<ExportScreen> {
   double _progress = 0.0;
   bool _isExporting = false;
@@ -29,12 +73,11 @@ class _ExportScreenState extends State<ExportScreen> {
   String? _warningMessage;
   bool _hasAudio = false;
   bool _gifActive = false;
-  // ✅ Hardening: пресеты качества и fps
   ExportQuality _quality = ExportQuality.medium;
   int _fps = 30;
-  // ✅ Cover: выбранный кадр обложки и путь к PNG
   int _coverIndex = 0;
   String? _coverPath;
+  Size? _exportedSize; // ✅ фактическое разрешение последнего экспорта
   VideoFormat _selectedFormat = VideoFormat.formats[0];
   final TextEditingController _fileNameController = TextEditingController();
 
@@ -61,8 +104,63 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   // ==========================================
-  // ✅ Экспорт MP4 с пресетами качества/fps + обложка
+  // ✅ Реальное разрешение экспорта с учётом лимита Free (720p) / Pro (без лимита).
+  //    Та же формула, что в ExportService — UI и сервис не расходятся.
   // ==========================================
+  Size _effectiveSize(VideoFormat f) {
+    final maxSide = LicenseConfig.maxExportSide;
+    final s = (maxSide / math.max(f.width, f.height)).clamp(0.0, 1.0);
+    return Size((f.width * s).round().toDouble(), (f.height * s).round().toDouble());
+  }
+
+  // ==========================================
+  // ✅ DEV-переключатель Pro: только в debug-сборке.
+  //    В release (APK для тестеров / free в сторе) строка не рендерится вовсе.
+  // ==========================================
+  Widget _buildDevLicenseSwitch() {
+    if (!kDebugMode) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.purple.withOpacity(0.4)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.science_outlined, size: 18, color: Colors.purple),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Pro-режим (dev, в релизе скрыт)',
+              style: GoogleFonts.manrope(fontSize: 12, color: AppColors.textSecondary),
+            ),
+          ),
+          Switch(
+            value: LicenseConfig.isPro,
+            activeColor: Colors.purple,
+            onChanged: (v) {
+              setState(() {
+                LicenseConfig.tier = v ? LicenseTier.pro : LicenseTier.free;
+              });
+              HapticFeedback.selectionClick();
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(v
+                      ? '🔓 DEV: Pro — без знака, полное разрешение'
+                      : '🔒 DEV: Free — 720p + водяной знак'),
+                  backgroundColor: v ? Colors.green : Colors.orange,
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _startExport() async {
     final fileName = _sanitizeFileName(_fileNameController.text);
     setState(() {
@@ -75,6 +173,7 @@ class _ExportScreenState extends State<ExportScreen> {
       _savedClipPath = null;
       _coverPath = null;
       _hasAudio = false;
+      _exportedSize = _effectiveSize(_selectedFormat); // ✅ запоминаем факт
     });
     try {
       final result = await ExportService.exportVideo(
@@ -95,7 +194,6 @@ class _ExportScreenState extends State<ExportScreen> {
           File(result.videoPath).existsSync() &&
           File(result.videoPath).lengthSync() > 1024;
 
-      // ✅ Рендер обложки после успешного экспорта видео
       String? coverPath;
       if (ok) {
         coverPath = await ExportService.exportCover(
@@ -131,9 +229,6 @@ class _ExportScreenState extends State<ExportScreen> {
     }
   }
 
-  // ==========================================
-  // ✅ GIF-экспорт: весь клип сжимается в ≤10 с (ускорение)
-  // ==========================================
   Future<void> _startGifExport() async {
     final fileName = _sanitizeFileName(_fileNameController.text);
     setState(() {
@@ -146,6 +241,10 @@ class _ExportScreenState extends State<ExportScreen> {
       _savedClipPath = null;
       _coverPath = null;
       _hasAudio = false;
+      _exportedSize = Size(
+        480,
+        (480 * _selectedFormat.height / _selectedFormat.width).round().toDouble(),
+      );
     });
     try {
       final path = await ExportService.exportGif(
@@ -194,13 +293,11 @@ class _ExportScreenState extends State<ExportScreen> {
     if (_outputPath == null) return;
     setState(() => _isExporting = true);
     try {
-      // ✅ GIF сохраняем как изображение, видео — как видео
       if (_outputPath!.endsWith('.gif')) {
         await Gal.putImage(_outputPath!, album: 'Твоё Видео');
       } else {
         await Gal.putVideo(_outputPath!, album: 'Твоё Видео');
       }
-      // ✅ Обложку тоже кладём в галерею
       if (_coverPath != null) {
         try {
           await Gal.putImage(_coverPath!, album: 'Твоё Видео');
@@ -227,7 +324,6 @@ class _ExportScreenState extends State<ExportScreen> {
     }
   }
 
-  // ✅ Inline-копирование в папку clips/ приложения
   Future<void> _saveToMediaLibrary() async {
     if (_outputPath == null) return;
     setState(() => _isExporting = true);
@@ -260,7 +356,6 @@ class _ExportScreenState extends State<ExportScreen> {
     }
   }
 
-  // ✅ share_plus 7.x–10.x совместимо
   Future<void> _shareVideo() async {
     if (_outputPath == null) return;
     try {
@@ -407,15 +502,14 @@ class _ExportScreenState extends State<ExportScreen> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      // ✅ Три взаимоисключающих состояния: экспорт / результат / форма
       body: SafeArea(
         child: _isExporting
             ? Padding(
                 padding: const EdgeInsets.all(20),
                 child: Center(child: _buildExportingIndicator()),
               )
-            : _outputPath != null
-                ? _buildSuccessState()
+                  : _outputPath != null
+                ? SingleChildScrollView(child: _buildSuccessState())
                 : Padding(
                     padding: const EdgeInsets.all(20),
                     child: SingleChildScrollView(child: _buildIdleState()),
@@ -425,6 +519,10 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   Widget _buildIdleState() {
+    // ✅ честное разрешение будущего файла
+    final eff = _effectiveSize(_selectedFormat);
+    final isPro = LicenseConfig.isPro;
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -440,6 +538,10 @@ class _ExportScreenState extends State<ExportScreen> {
           ),
           textAlign: TextAlign.center,
         ),
+        const SizedBox(height: 12),
+        const _LicenseBadge(),
+        // ✅ dev-переключатель Pro (в release не рендерится)
+        _buildDevLicenseSwitch(),
         const SizedBox(height: 12),
         Text(
           'Кадров: ${widget.project.photos.length}\n'
@@ -478,7 +580,19 @@ class _ExportScreenState extends State<ExportScreen> {
             ),
           ),
         ),
-        // ✅ Hardening: пресет качества
+        // ✅ Честно: какое разрешение ПОЛУЧИТСЯ в файле при текущем тарифе
+        const SizedBox(height: 6),
+        Text(
+          isPro
+              ? 'Экспорт: ${eff.width.toInt()}×${eff.height.toInt()} (полное разрешение)'
+              : 'Экспорт: ${eff.width.toInt()}×${eff.height.toInt()} — лимит Free '
+                  '(исходник ${_selectedFormat.width}×${_selectedFormat.height})',
+          style: GoogleFonts.jetBrainsMono(
+            fontSize: 11,
+            color: isPro ? AppColors.primary : Colors.orange,
+          ),
+          textAlign: TextAlign.center,
+        ),
         const SizedBox(height: 12),
         Row(
           children: ExportQuality.values.map((q) {
@@ -508,7 +622,6 @@ class _ExportScreenState extends State<ExportScreen> {
             );
           }).toList(),
         ),
-        // ✅ Hardening: выбор fps
         const SizedBox(height: 10),
         Row(
           children: [24, 30].map((f) {
@@ -539,7 +652,6 @@ class _ExportScreenState extends State<ExportScreen> {
             );
           }).toList(),
         ),
-        // ✅ Cover: плёнка выбора кадра обложки
         const SizedBox(height: 14),
         Align(
           alignment: Alignment.centerLeft,
@@ -643,7 +755,6 @@ class _ExportScreenState extends State<ExportScreen> {
     );
   }
 
-  // ✅ Отдельный экран результата: ничего не накладывается
   Widget _buildSuccessState() {
     final isGif = _outputPath!.endsWith('.gif');
     return Padding(
@@ -673,6 +784,21 @@ class _ExportScreenState extends State<ExportScreen> {
             style: GoogleFonts.jetBrainsMono(fontSize: 16, color: AppColors.textSecondary),
             textAlign: TextAlign.center,
           ),
+          // ✅ факт: в каком разрешении реально сохранено
+          if (_exportedSize != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              '🎬 ${_exportedSize!.width.toInt()}×${_exportedSize!.height.toInt()}'
+              '${LicenseConfig.isPro ? '' : ' (лимит Free)'}',
+              style: GoogleFonts.jetBrainsMono(
+                fontSize: 12,
+                color: LicenseConfig.isPro ? AppColors.primary : Colors.orange,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          const SizedBox(height: 8),
+          const _LicenseBadge(),
           if (_hasAudio) ...[
             const SizedBox(height: 6),
             Text(
@@ -694,7 +820,6 @@ class _ExportScreenState extends State<ExportScreen> {
               textAlign: TextAlign.center,
             ),
           ],
-          // ✅ Превью обложки
           if (_coverPath != null) ...[
             const SizedBox(height: 12),
             Center(
@@ -710,7 +835,7 @@ class _ExportScreenState extends State<ExportScreen> {
               textAlign: TextAlign.center,
             ),
           ],
-          const Spacer(),
+          const SizedBox(height: 16),
           ElevatedButton.icon(
             onPressed: _saveToGallery,
             icon: const Icon(Icons.photo_library_outlined, size: 20),
@@ -787,6 +912,14 @@ class _ExportScreenState extends State<ExportScreen> {
           '📝 ${_sanitizeFileName(_fileNameController.text)}.${_gifActive ? 'gif' : 'mp4'}',
           style: GoogleFonts.manrope(fontSize: 13, color: AppColors.textMuted),
         ),
+        if (!_gifActive && _exportedSize != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            '🎬 ${_exportedSize!.width.toInt()}×${_exportedSize!.height.toInt()}'
+            '${LicenseConfig.isPro ? '' : ' (лимит Free)'}',
+            style: GoogleFonts.jetBrainsMono(fontSize: 12, color: Colors.orange),
+          ),
+        ],
         if (!_gifActive && widget.project.audioTrack != null) ...[
           const SizedBox(height: 4),
           Text(
