@@ -252,7 +252,22 @@ class MontageGenome {
       baseMs: disliked.contains('tempo') ? _baseMs[t]! : baseMs,
     );
   }
-
+    /// Пересчитать темп под новую музыку, остальные гены не трогать
+  MontageGenome retuneTempo(MusicProfile? m, int seed) {
+    final r = math.Random(seed);
+    return MontageGenome(
+      theme: theme,
+      family: family,
+      motion: motion,
+      grade: grade,
+      overlay: overlay,
+      overlayIntensity: overlayIntensity,
+      entrance: entrance,
+      structure: structure,
+      tempoK: _tempoK(m, baseMs, r),
+      baseMs: baseMs,
+    );
+  }
   /// Человекочитаемое объяснение решения (чип доверия)
   String explain(List<SmartPhotoAnalysis> analyses) {
     final faces = analyses.fold<int>(0, (s, a) => s + a.faceCount);

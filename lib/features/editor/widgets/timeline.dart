@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/theme/colors.dart';
+import '../../../core/utils/overlay_render.dart'; // ✅ оверлей в миниатюре
 import '../../../core/utils/photo_fit.dart';
 import '../../../data/models/photo_layer.dart';
+import '../../../data/models/video_project.dart'; // ✅ OverlayType
 import '../../../data/providers/project_provider.dart';
 import '../../../data/providers/selection_provider.dart';
 import '../playback.dart';
@@ -17,6 +19,8 @@ import '../sheets/photo_settings_sheet.dart';
 // ==========================================
 // Таймлайн: непрерывный плейхед (в мс)
 // ✅ Режим мультивыбора кадров
+// ✅ Миниатюры красятся тем же стеком, что и превью:
+//    фильтр → гармонизация → оверлей кадра (паритет цвета)
 // ==========================================
 class EditorTimeline extends ConsumerStatefulWidget {
   final double zoom;
@@ -552,7 +556,8 @@ class _TimelineItem extends StatelessWidget {
 }
 
 // ==========================================
-// Миниатюра с учётом кропа/вписывания и фильтра
+// Миниатюра с учётом кропа/вписывания и ПОЛНОГО цветового стека превью:
+// фильтр → гармонизация → оверлей кадра (паритет цвета с превью)
 // ==========================================
 class _FittedThumb extends StatefulWidget {
   final PhotoLayer photo;
@@ -602,6 +607,15 @@ class _FittedThumbState extends State<_FittedThumb> {
     } catch (_) {}
   }
 
+  // ✅ цветовой стек превью: гармонизация поверх фильтра
+  Widget _graded(PhotoLayer photo, Widget child) {
+    if (photo.harmonizationMatrix == null) return child;
+    return ColorFiltered(
+      colorFilter: ColorFilter.matrix(photo.harmonizationMatrix!),
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final photo = widget.photo;
@@ -613,11 +627,14 @@ class _FittedThumbState extends State<_FittedThumb> {
           final canvas = Size(constraints.maxWidth, constraints.maxHeight);
 
           if (_size == ui.Size.zero) {
-            return Image.file(
-              File(photo.imagePath),
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.broken_image, color: AppColors.error),
+            return _graded(
+              photo,
+              Image.file(
+                File(photo.imagePath),
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) =>
+                    const Icon(Icons.broken_image, color: AppColors.error),
+              ),
             );
           }
 
@@ -645,13 +662,28 @@ class _FittedThumbState extends State<_FittedThumb> {
                 top: dst.top,
                 width: dst.width,
                 height: dst.height,
-                child: Image.file(
-                  File(photo.imagePath),
-                  fit: BoxFit.fill,
-                  errorBuilder: (_, __, ___) =>
-                      const Icon(Icons.broken_image, color: AppColors.error),
+                child: _graded(
+                  photo,
+                  Image.file(
+                    File(photo.imagePath),
+                    fit: BoxFit.fill,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.broken_image, color: AppColors.error),
+                  ),
                 ),
               ),
+              // ✅ статичный оверлей кадра (t=0) — как в превью
+              if (photo.overlayType != OverlayType.none)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _ThumbOverlayPainter(
+                        type: photo.overlayType,
+                        intensity: photo.overlayIntensity,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           );
         },
@@ -682,4 +714,23 @@ class _TrianglePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// ==========================================
+// ✅ Статичный оверлей миниатюры (t=0), тот же paintOverlay что в превью
+// ==========================================
+class _ThumbOverlayPainter extends CustomPainter {
+  final OverlayType type;
+  final double intensity;
+  _ThumbOverlayPainter({required this.type, required this.intensity});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    paintOverlay(
+        canvas, type, 0, size.width.toInt(), size.height.toInt(), intensity);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ThumbOverlayPainter old) =>
+      old.type != type || old.intensity != intensity;
 }

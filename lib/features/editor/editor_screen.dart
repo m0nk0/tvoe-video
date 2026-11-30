@@ -172,7 +172,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> with WidgetsBinding
       print('❌ ОШИБКА СОХРАНЕНИЯ: $e\n$st');
       if (showSnackBar && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка сохранения: $e'), backgroundColor: Colors.red, duration: Duration(seconds: 2)),
+          SnackBar(content: Text('Ошибка сохранения: $e'), backgroundColor: Colors.red, duration: const Duration(seconds: 2)),
         );
       }
     }
@@ -571,6 +571,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> with WidgetsBinding
     final canUndo = notifier.canUndo;
     final canRedo = notifier.canRedo;
     final cleanName = _cleanProjectName(project.name);
+    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
 
     return PopScope(
       canPop: false,
@@ -584,6 +585,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> with WidgetsBinding
           backgroundColor: AppColors.background,
           elevation: 0,
           leadingWidth: 160,
+          // ✅ в альбомной имя проекта — в аппбаре (в body места нет)
+          title: isLandscape
+              ? Text(
+                  cleanName.isEmpty ? 'Новый проект' : cleanName,
+                  style: GoogleFonts.unbounded(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                  overflow: TextOverflow.ellipsis,
+                )
+              : null,
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -698,76 +707,96 @@ class _EditorScreenState extends ConsumerState<EditorScreen> with WidgetsBinding
             ),
           ],
         ),
-        body: Stack(
-          children: [
-            Column(
+        // ✅ Альбомная: превью слева во всю высоту + таймлайн справа (pro-layout).
+        //    Книжная: превью сверху + радиальное меню + таймлайн снизу.
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            if (isLandscape) {
+              final h = constraints.maxHeight;
+              final pw = (h * project.format.aspectRatio + 96)
+                  .clamp(140.0, constraints.maxWidth * 0.5);
+              return Row(
+                children: [
+                  SizedBox(width: pw, height: h, child: const EditorPreviewArea()),
+                  Expanded(
+                    child: EditorTimeline(
+                      zoom: timelineZoom,
+                      onZoomChanged: (value) => setState(() => timelineZoom = value),
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            return Stack(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                  child: GestureDetector(
-                    onTap: _showRenameDialog,
-                    behavior: HitTestBehavior.opaque,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            cleanName.isEmpty ? 'Новый проект' : cleanName,
-                            style: GoogleFonts.unbounded(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
+                Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                      child: GestureDetector(
+                        onTap: _showRenameDialog,
+                        behavior: HitTestBehavior.opaque,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                cleanName.isEmpty ? 'Новый проект' : cleanName,
+                                style: GoogleFonts.unbounded(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                            const SizedBox(width: 8),
+                            const Icon(Icons.edit_outlined, size: 18, color: AppColors.textMuted),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.edit_outlined, size: 18, color: AppColors.textMuted),
+                      ),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: const EditorPreviewArea(),
+                      ),
+                    ),
+                    const SizedBox(height: _menuZoneHeight),
+                    Container(height: _dividerHeight, color: AppColors.divider),
+                    SizedBox(
+                      height: _timelineHeight,
+                      child: EditorTimeline(
+                        zoom: timelineZoom,
+                        onZoomChanged: (value) => setState(() => timelineZoom = value),
+                      ),
+                    ),
+                  ],
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: _menuBottom,
+                  child: Center(
+                    child: RadialToolMenu(
+                      radius: 120.0,
+                      items: [
+                        RadialMenuItem(icon: Icons.image_outlined, label: 'Фото', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _showPhotoSourceSheet),
+                        RadialMenuItem(icon: Icons.crop, label: 'Обрезать', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openCropEditor),
+                        RadialMenuItem(icon: Icons.music_note, label: 'Музыка', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: () => showMusicSourcePicker(context, ref)),
+                        RadialMenuItem(icon: Icons.auto_fix_high, label: 'Эффекты', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openEffects),
+                        RadialMenuItem(icon: Icons.text_fields, label: 'Текст', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: () => showTextManagerSheet(context, ref)),
+                        RadialMenuItem(icon: Icons.change_circle_outlined, label: 'Переходы', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openTransitions),
+                        RadialMenuItem(icon: Icons.layers_outlined, label: 'Оверлеи', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openOverlays),
+                        RadialMenuItem(icon: Icons.motion_photos_on_outlined, label: 'Движение', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openLiveMotion),
+                        RadialMenuItem(icon: Icons.auto_awesome, label: 'AI Цвет', color: AppColors.aiAccent, bgColor: AppColors.background, isAi: true, onTap: _openHarmonize),
                       ],
                     ),
                   ),
                 ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: const EditorPreviewArea(),
-                  ),
-                ),
-                const SizedBox(height: _menuZoneHeight),
-                Container(height: _dividerHeight, color: AppColors.divider),
-                SizedBox(
-                  height: _timelineHeight,
-                  child: EditorTimeline(
-                    zoom: timelineZoom,
-                    onZoomChanged: (value) => setState(() => timelineZoom = value),
-                  ),
-                ),
               ],
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: _menuBottom,
-              child: Center(
-                child: RadialToolMenu(
-                  radius: 120.0,
-                  items: [
-                    RadialMenuItem(icon: Icons.image_outlined, label: 'Фото', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _showPhotoSourceSheet),
-                    RadialMenuItem(icon: Icons.crop, label: 'Обрезать', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openCropEditor),
-                    // ✅ ИСПРАВЛЕНО: нота = ЗАГРУЗКА музыки (умный выбор источника),
-                    // а не прямой переход в медиатеку.
-                    // Нет трека → лист источников; есть трек → сразу панель регулировок.
-                    RadialMenuItem(icon: Icons.music_note, label: 'Музыка', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: () => showMusicSourcePicker(context, ref)),
-                    RadialMenuItem(icon: Icons.auto_fix_high, label: 'Эффекты', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openEffects),
-                    RadialMenuItem(icon: Icons.text_fields, label: 'Текст', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: () => showTextManagerSheet(context, ref)),
-                    RadialMenuItem(icon: Icons.change_circle_outlined, label: 'Переходы', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openTransitions),
-                    RadialMenuItem(icon: Icons.layers_outlined, label: 'Оверлеи', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openOverlays),
-                    RadialMenuItem(icon: Icons.motion_photos_on_outlined, label: 'Движение', color: AppColors.textPrimary, bgColor: AppColors.surfaceLight, onTap: _openLiveMotion),
-                    RadialMenuItem(icon: Icons.auto_awesome, label: 'AI Цвет', color: AppColors.aiAccent, bgColor: AppColors.background, isAi: true, onTap: _openHarmonize),
-                  ],
-                ),
-              ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );

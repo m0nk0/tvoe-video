@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart'; // ✅ Для HapticFeedback
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:just_audio/just_audio.dart';
@@ -13,11 +13,17 @@ import '../../core/utils/smart_analyzer.dart';
 import '../../core/utils/smart_montage.dart';
 import '../../data/models/audio_track.dart';
 import '../../data/models/photo_layer.dart';
-import '../../data/models/video_project.dart'; // ✅ OverlayType для _PlanCard
+import '../../data/models/video_project.dart';
 import '../../data/providers/project_provider.dart';
 import '../../data/services/bundled_music_service.dart';
 import '../../data/services/media_storage_service.dart';
 
+// ==========================================
+// 🧬 Умный монтаж v2: геном + диалог «что не нравится?»
+// ✅ чип-объяснение решения (доверие к магии)
+// ✅ мутация ТОЛЬКО отмеченных генов, остальные заморожены
+// ✅ 🎲 полный re-roll / 👎 целевая мутация
+// ==========================================
 class SmartMontageScreen extends ConsumerStatefulWidget {
   const SmartMontageScreen({super.key});
 
@@ -42,17 +48,28 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
   BeatAnalysis? _beats;
   bool _beatsLoading = false;
 
-  // ✅ Геном: seed для re-roll + профиль музыки (энергия → темп/драйв)
   int _seed = 1;
   MusicProfile? _musicProfile;
+  // ✅ текущий геном: живёт между re-roll/мутациями
+  MontageGenome? _genome;
+
+  MontageStyle get _effectiveTheme =>
+      _style == MontageStyle.auto ? (_detected ?? MontageStyle.family) : _style;
 
   List<MontageFramePlan> get _plans {
+    _genome ??= MontageGenome.sample(
+      theme: _effectiveTheme,
+      analyses: _analyses,
+      music: _musicProfile,
+      seed: _seed,
+    );
     final base = SmartMontage.generate(
       analyses: _analyses,
       style: _style,
       canvasAspect: ref.read(currentProjectProvider).format.aspectRatio,
       seed: _seed,
       music: _musicProfile,
+      genome: _genome,
     );
     if (!_beatSync || _beats == null || !_beats!.isValid) return base;
     return [
@@ -63,12 +80,10 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
 
   MontageFramePlan _withBeatDuration(
       MontageFramePlan p, int i, List<double> beats) {
-    // ✅ темп из генома (1/2/4 бита на кадр)
     final k = p.beatsPerFrame;
     final s = i * k;
     if (s >= beats.length - 1) return p;
     final e = math.min((i + 1) * k, beats.length - 1);
-    // ✅ мягкие переходы держим до 6s, динамичные — не дольше 3.5s
     final soft = p.transition == TransitionType.fade ||
         p.transition == TransitionType.dissolve ||
         p.transition == TransitionType.blur;
@@ -122,6 +137,7 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
       _analyses = results;
       _detected = detected;
       _analyzing = false;
+      _genome = null; // новый анализ → новый геном
     });
 
     _autoPickMusic(detected);
@@ -136,6 +152,24 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
     }
   }
 
+  /// ✅ мутация гена «музыка»: другой трек той же темы (или любой bundled)
+  void _repickMusic() {
+    final all = ref.read(mediaStorageProvider).listMusic();
+    final bundled = all.where((f) => BundledMusicService.isBundled(f)).toList();
+    if (bundled.isEmpty) return;
+    final themeName = (_genome?.theme ?? _effectiveTheme).name;
+    final sameTheme = bundled
+        .where((f) => f.uri.pathSegments.last.contains('_${themeName}_'))
+        .toList();
+    final pool = sameTheme.isNotEmpty ? sameTheme : bundled;
+    final candidates =
+        pool.where((f) => f.path != _selectedMusic?.path).toList();
+    if (candidates.isEmpty) return;
+    final pick = candidates[(_seed + 1) % candidates.length];
+    setState(() => _selectedMusic = pick);
+    _detectBeats(pick);
+  }
+
   Future<void> _detectBeats(File file) async {
     setState(() {
       _beatsLoading = true;
@@ -143,7 +177,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
     });
     final analysis = await BeatDetector.detectBeats(file.path);
     if (!mounted) return;
-    // ✅ профиль музыки: энергия волны + плотность битов + тег bundled-стиля
     final name = file.uri.pathSegments.last;
     final parts = name.split('_');
     final tag = BundledMusicService.isBundled(file) && parts.length > 1
@@ -153,6 +186,8 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
       _beats = analysis;
       _beatsLoading = false;
       _musicProfile = MusicProfile.fromBeats(analysis, tag: tag);
+      // ✅ новая музыка → пересчитать темп, остальные гены не трогать
+      _genome = _genome?.retuneTempo(_musicProfile, _seed + 555);
     });
   }
 
@@ -190,6 +225,129 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
     }
   }
 
+  // ==========================================
+  // ✅ Срез B: лист «что не нравится?» → мутация выбранных генов
+  // ==========================================
+  Future<Set<String>?> _openDislikeSheet() {
+    const genes = <String, String>{
+      'music': '🎵 Музыка',
+      'transitions': '🔀 Переходы',
+      'motion': '🎥 Движение',
+      'grade': '🎨 Цвет',
+      'overlay': '🌫 Оверлей',
+      'tempo': '⚡ Темп',
+      'structure': '🧩 Порядок кадров',
+      'entrance': '🚪 Появление',
+      'theme': '🎭 Тема',
+    };
+    final selected = <String>{};
+    return showModalBottomSheet<Set<String>>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '👎 Что не нравится?',
+                  style: GoogleFonts.unbounded(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Отметь — пересоберём только это. Остальное сохраним.',
+                  style: GoogleFonts.manrope(
+                      fontSize: 12, color: AppColors.textMuted, height: 1.3),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: genes.entries.map((e) {
+                    final on = selected.contains(e.key);
+                    return FilterChip(
+                      label: Text(e.value),
+                      selected: on,
+                      onSelected: (v) => setSheet(() {
+                        v ? selected.add(e.key) : selected.remove(e.key);
+                      }),
+                      selectedColor: AppColors.primary,
+                      backgroundColor: AppColors.surfaceLight,
+                      labelStyle: GoogleFonts.manrope(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: on ? Colors.white : AppColors.textSecondary,
+                      ),
+                      side: BorderSide(
+                        color: on
+                            ? AppColors.primary
+                            : AppColors.primary.withValues(alpha: 0.3),
+                      ),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: selected.isEmpty
+                        ? null
+                        : () => Navigator.pop(ctx, selected),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.casino, size: 18),
+                    label: Text(
+                      'Пересобрать с учётом',
+                      style: GoogleFonts.manrope(
+                          fontSize: 14, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _mutateDisliked() async {
+    final disliked = await _openDislikeSheet();
+    if (disliked == null || disliked.isEmpty || !mounted) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      final g = _genome ??
+          MontageGenome.sample(
+            theme: _effectiveTheme,
+            analyses: _analyses,
+            music: _musicProfile,
+            seed: _seed,
+          );
+      _genome = g.mutate(
+        disliked,
+        _seed + 1000,
+        music: _musicProfile,
+        analyses: _analyses,
+      );
+    });
+    if (disliked.contains('music')) _repickMusic();
+  }
+
   Future<void> _apply() async {
     HapticFeedback.heavyImpact();
     final notifier = ref.read(currentProjectProvider.notifier);
@@ -219,7 +377,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
         notifier.updatePhotoTransition(idx, plan.transition);
         notifier.updatePhotoEntranceAnimation(idx, plan.entrance);
         notifier.updatePhotoEntranceDuration(idx, plan.entranceDurationMs);
-        // ✅ новые гены: движение, оверлей, микро-зум-кейфреймы
         notifier.updatePhotoLiveMotion(idx, plan.liveMotion);
         notifier.updatePhotoOverlay(idx, plan.overlayType, plan.overlayIntensity);
         notifier.setKeyframes(idx, plan.keyframes);
@@ -291,16 +448,18 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
           'Умный монтаж',
           style: GoogleFonts.unbounded(fontSize: 18, fontWeight: FontWeight.w700),
         ),
-        // ✅ re-roll: новый seed → новый геном (скрещивание пресетов)
         actions: [
           IconButton(
             icon: const Icon(Icons.casino, color: AppColors.primary),
-            tooltip: 'Ещё вариант',
+            tooltip: 'Ещё вариант (полный)',
             onPressed: _analyzing
                 ? null
                 : () {
                     HapticFeedback.selectionClick();
-                    setState(() => _seed++);
+                    setState(() {
+                      _seed++;
+                      _genome = null;
+                    });
                   },
           ),
         ],
@@ -349,7 +508,7 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Авто-детект скорит все 8 тем по фото и музыке. 🎲 — новый вариант.',
+                'Авто-детект скорит все 8 тем. 🎲 — новый вариант, 👎 — пересобрать только то, что не нравится.',
                 style: GoogleFonts.manrope(fontSize: 11, color: AppColors.textMuted, height: 1.3),
               ),
               const SizedBox(height: 8),
@@ -366,7 +525,10 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
                     selected: isSelected,
                     onSelected: (_) {
                       HapticFeedback.selectionClick();
-                      setState(() => _style = s);
+                      setState(() {
+                        _style = s;
+                        _genome = null; // смена темы → новый геном
+                      });
                       final effective = s == MontageStyle.auto
                           ? (_detected ?? MontageStyle.family)
                           : s;
@@ -405,6 +567,32 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
                   ],
                 ),
               ),
+
+              // ✅ чип-объяснение: почему именно такой клип
+              if (_genome != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.psychology_outlined, size: 16, color: AppColors.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _genome!.explain(_analyses),
+                          style: GoogleFonts.jetBrainsMono(fontSize: 10, color: AppColors.textSecondary, height: 1.4),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
 
               const SizedBox(height: 16),
 
@@ -487,25 +675,44 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
           ),
         ),
 
+        // ✅ низ: 👎 целевая мутация + ✨ применить
         Container(
           color: AppColors.surface,
           padding: const EdgeInsets.all(16),
-          child: SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _apply,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _mutateDisliked,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: BorderSide(color: AppColors.primary.withValues(alpha: 0.4)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                icon: const Icon(Icons.thumb_down_alt_outlined, size: 18),
+                label: Text(
+                  'Не нравится',
+                  style: GoogleFonts.manrope(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
               ),
-              icon: const Icon(Icons.auto_awesome, size: 20),
-              label: Text(
-                'Применить умный монтаж',
-                style: GoogleFonts.manrope(fontSize: 15, fontWeight: FontWeight.w700),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _apply,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.auto_awesome, size: 20),
+                  label: Text(
+                    'Применить умный монтаж',
+                    style: GoogleFonts.manrope(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ],
@@ -720,7 +927,6 @@ class _PlanCard extends StatelessWidget {
                   style: GoogleFonts.manrope(fontSize: 11, color: AppColors.textMuted),
                 ),
                 const SizedBox(height: 2),
-                // ✅ видно движение и оверлей из генома
                 Text(
                   '${LiveMotionPresets.label(plan.liveMotion)}'
                   '${plan.overlayType != OverlayType.none ? ' • оверлей' : ''}'

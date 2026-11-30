@@ -11,7 +11,7 @@ import '../../../core/utils/cinematic_render.dart';
 import '../../../core/utils/live_motion.dart';
 import '../../../core/utils/overlay_render.dart';
 import '../../../core/utils/photo_fit.dart';
-import '../../../data/models/keyframe.dart'; // ✅ Под-срез 4: живой предпросмотр кейфреймов
+import '../../../data/models/keyframe.dart';
 import '../../../data/models/photo_layer.dart';
 import '../../../data/models/text_layer.dart';
 import '../../../data/models/video_project.dart';
@@ -41,6 +41,15 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
   void initState() {
     super.initState();
     _entranceController = AnimationController(vsync: this, duration: const Duration(milliseconds: 500));
+    // ✅ Первый кадр: entrance проигрываем сразу, не дожидаясь смены индекса
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final photos = ref.read(currentProjectProvider).photos;
+      if (photos.isEmpty) return;
+      final idx = ref.read(selectedPhotoIndexProvider).clamp(0, photos.length - 1);
+      _entranceController.duration = Duration(milliseconds: photos[idx].entranceDurationMs);
+      _entranceController.forward(from: 0);
+    });
   }
 
   @override
@@ -216,10 +225,10 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                               final liveDst = cinematicResult.rect;
                                               final cinematicParams = cinematicResult.params;
 
-                                              // ✅ Под-срез 4: семплируем кейфреймы в текущий момент кадра
+                                              // ✅ Семплируем кейфреймы в текущий момент кадра
                                               final kt = sampleKeyframes(currentPhoto.keyframes, elapsedInSegment);
 
-                                              // ✅ Transform повторяет порядок трансформаций export_service:
+                                              // ✅ Transform в том же порядке, что в export_service:
                                               //    rotate+scale вокруг центра, затем сдвиг на offset*canvas
                                               return Transform.translate(
                                                 offset: Offset(kt.offsetX * canvas.width, kt.offsetY * canvas.height),
@@ -240,7 +249,6 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                                           top: liveDst.top,
                                                           width: liveDst.width,
                                                           height: liveDst.height,
-                                                          // ✅ прозрачность кейфрейма только на фото (как в экспорте)
                                                           child: Opacity(
                                                             opacity: kt.opacity.clamp(0.0, 1.0),
                                                             child: currentPhoto.harmonizationMatrix != null
@@ -308,15 +316,19 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                         decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(40)),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            IconButton(icon: const Icon(Icons.skip_previous, color: Colors.white, size: 28), disabledColor: AppColors.textMuted.withValues(alpha: 0.3), onPressed: safeIndex > 0 ? () => _onStep(-1) : null),
-                                            IconButton(icon: Icon(isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 36), onPressed: _togglePlay),
-                                            IconButton(icon: const Icon(Icons.skip_next, color: Colors.white, size: 28), disabledColor: AppColors.textMuted.withValues(alpha: 0.3), onPressed: safeIndex < project.photos.length - 1 ? () => _onStep(1) : null),
-                                            const SizedBox(width: 8),
-                                            IconButton(icon: Icon(_isEditingText ? Icons.check : Icons.text_fields, color: _isEditingText ? Colors.yellow : Colors.white, size: 28), onPressed: _toggleTextEditing),
-                                          ],
+                                        // ✅ ряд кнопок сжимается под узкую колонку превью (альбомная)
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              IconButton(icon: const Icon(Icons.skip_previous, color: Colors.white, size: 28), disabledColor: AppColors.textMuted.withValues(alpha: 0.3), onPressed: safeIndex > 0 ? () => _onStep(-1) : null),
+                                              IconButton(icon: Icon(isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 36), onPressed: _togglePlay),
+                                              IconButton(icon: const Icon(Icons.skip_next, color: Colors.white, size: 28), disabledColor: AppColors.textMuted.withValues(alpha: 0.3), onPressed: safeIndex < project.photos.length - 1 ? () => _onStep(1) : null),
+                                              const SizedBox(width: 8),
+                                              IconButton(icon: Icon(_isEditingText ? Icons.check : Icons.text_fields, color: _isEditingText ? Colors.yellow : Colors.white, size: 28), onPressed: _toggleTextEditing),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
