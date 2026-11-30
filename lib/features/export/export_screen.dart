@@ -503,8 +503,8 @@ class _ExportScreenState extends State<ExportScreen> {
         ),
       ),
       body: SafeArea(
-        child: _isExporting
-            ? Padding(
+          child: _isExporting
+            ? SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
                 child: Center(child: _buildExportingIndicator()),
               )
