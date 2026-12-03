@@ -611,14 +611,16 @@ class ExportService {
         canvas.drawImageRect(uiImage, srcRect, liveDst, photoPaint(1.0));
         break;
 
+      // ✅ мягкий панч-зум 1.0 → 1.08 (зеркало transitions_render.dart)
       case TransitionType.zoomIn:
-        final scaleIn = ui.lerpDouble(0.8, 1.0, tp) ?? 1.0;
+        final scaleIn = ui.lerpDouble(1.0, 1.08, tp) ?? 1.0;
         _scaleAroundCenter(canvas, width, height, scaleIn);
         canvas.drawImageRect(uiImage, srcRect, liveDst, photoPaint(1.0));
         break;
 
+      // ✅ мягкий панч-зум 1.08 → 1.0 (зеркало transitions_render.dart)
       case TransitionType.zoomOut:
-        final scaleOut = ui.lerpDouble(1.2, 1.0, tp) ?? 1.0;
+        final scaleOut = ui.lerpDouble(1.08, 1.0, tp) ?? 1.0;
         _scaleAroundCenter(canvas, width, height, scaleOut);
         canvas.drawImageRect(uiImage, srcRect, liveDst, photoPaint(1.0));
         break;
@@ -684,10 +686,11 @@ class ExportService {
                   ui.ImageFilter.blur(sigmaX: wpBlur, sigmaY: wpBlur * 0.25));
         break;
 
+      // ✅ мягкий пролёт 1.15 → 1.0, слабый блюр 4.0 (зеркало transitions_render.dart)
       case TransitionType.crossZoom:
         final cz = _easeInOutCubic(tp);
-        final czScale = 1.8 - 0.8 * cz;
-        final czBlur = (1.0 - cz) * (width * 0.01);
+        final czScale = 1.15 - 0.15 * cz;
+        final czBlur = (1.0 - cz) * 4.0;
         _scaleAroundCenter(canvas, width, height, czScale);
         canvas.drawImageRect(
             uiImage,
