@@ -19,9 +19,10 @@ import '../../data/services/bundled_music_service.dart';
 import '../../data/services/media_storage_service.dart';
 
 // ==========================================
-// 🧬 Умный монтаж v2.3: геном + диалог «что не нравится?»
+// 🧬 Умный монтаж v2.4: геном + диалог «что не нравится?»
 // ✅ бит-синк: рез по РЕАЛЬНЫм онсетам → длительности неровные, как музыка
 // ✅ Apply ждёт детект битов (фикс гонки)
+// ✅ кнопка: центрированная надпись + «Применяю…» + защита от двойных тапов
 // ==========================================
 class SmartMontageScreen extends ConsumerStatefulWidget {
   const SmartMontageScreen({super.key});
@@ -44,6 +45,7 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
   String? _playingPath;
 
   bool _beatSync = true;
+  bool _applying = false; // ✅ защита от двойных нажатий + визуальный отклик
   BeatAnalysis? _beats;
   bool _beatsLoading = false;
   Future<BeatAnalysis>? _beatsFuture;
@@ -359,6 +361,8 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
   }
 
   Future<void> _apply() async {
+    if (_applying) return; // ✅ повторные тапы игнорируются
+    setState(() => _applying = true);
     HapticFeedback.heavyImpact();
 
     // ✅ если детект битов ещё идёт — дождаться, иначе синк молча отключится
@@ -444,6 +448,7 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
           duration: const Duration(seconds: 2),
         ),
       );
+      setState(() => _applying = false);
       Navigator.pop(context);
     }
   }
@@ -727,20 +732,52 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
                 ),
               ),
               const SizedBox(width: 8),
+              // ✅ центрированная надпись + «Применяю…» + блокировка повторных тапов
               Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: _apply,
+                child: ElevatedButton(
+                  onPressed: _applying ? null : _apply,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
+                    disabledBackgroundColor: AppColors.primary.withOpacity(0.6),
+                    disabledForegroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
-                  icon: const Icon(Icons.auto_awesome, size: 20),
-                  label: Text(
-                    'Применить умный монтаж',
-                    style: GoogleFonts.manrope(fontSize: 15, fontWeight: FontWeight.w700),
-                  ),
+                  child: _applying
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Применяю…',
+                              style: GoogleFonts.manrope(
+                                  fontSize: 15, fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        )
+                      : Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.auto_awesome, size: 20),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                'Применить умный монтаж',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.manrope(
+                                    fontSize: 15, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
               ),
             ],
