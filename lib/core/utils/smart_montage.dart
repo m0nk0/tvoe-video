@@ -15,8 +15,9 @@ export 'montage_genome.dart'
 
 // ==========================================
 // 🎬 AI-режиссёр: скоринг всех 8 тем + геномный план клипа
-// ✅ бит-синк переживает смену музыки: resyncBeatDurations
-//    рез по реальным онсетам (frameCuts) → длительности неровные, как музыка
+// ✅ переходы по жанрам: взвешенные пулы (cut/панч/диссолв + жанровые акценты)
+// ✅ rotate/flip/wipe убраны из AI-генерации (устарели), enum живёт для ручного
+// ✅ бит-синк переживает смену музыки: resyncBeatDurations (frameCuts)
 // ==========================================
 
 class MontageFramePlan {
@@ -87,7 +88,6 @@ class SmartMontage {
   static int beatTempoK = 2;
 
   /// Переснять длительности кадров под текущий трек (при смене музыки).
-  /// ✅ рез по реальным онсетам: кадр = один бит-интервал, дыры дробим.
   static Future<void> resyncBeatDurations(WidgetRef ref) async {
     if (!beatSyncEnabled) return;
     final project = ref.read(currentProjectProvider);
@@ -168,6 +168,132 @@ class SmartMontage {
     return math.sqrt(d(0) + d(8) + d(16));
   }
 
+  // ==========================================
+  // ✅ Взвешенные пулы переходов по жанрам (сумма весов ≈ 100)
+  //    rotate / flip / wipe не участвуют в AI-генерации
+  // ==========================================
+  static List<MapEntry<TransitionType, double>> _themePool(MontageStyle t) {
+    switch (t) {
+      case MontageStyle.family:
+      case MontageStyle.auto:
+        return const [
+          MapEntry(TransitionType.none, 45),
+          MapEntry(TransitionType.fade, 10),
+          MapEntry(TransitionType.dissolve, 10),
+          MapEntry(TransitionType.blur, 5),
+          MapEntry(TransitionType.zoomIn, 8),
+          MapEntry(TransitionType.zoomOut, 7),
+          MapEntry(TransitionType.crossZoom, 5),
+          MapEntry(TransitionType.slideLeft, 5),
+          MapEntry(TransitionType.slideRight, 5),
+        ];
+      case MontageStyle.travel:
+        return const [
+          MapEntry(TransitionType.none, 35),
+          MapEntry(TransitionType.fade, 6),
+          MapEntry(TransitionType.dissolve, 5),
+          MapEntry(TransitionType.blur, 4),
+          MapEntry(TransitionType.zoomIn, 10),
+          MapEntry(TransitionType.zoomOut, 10),
+          MapEntry(TransitionType.crossZoom, 10),
+          MapEntry(TransitionType.whipPan, 15),
+          MapEntry(TransitionType.flash, 5),
+        ];
+      case MontageStyle.party:
+        return const [
+          MapEntry(TransitionType.none, 25),
+          MapEntry(TransitionType.fade, 4),
+          MapEntry(TransitionType.dissolve, 3),
+          MapEntry(TransitionType.blur, 3),
+          MapEntry(TransitionType.zoomIn, 10),
+          MapEntry(TransitionType.zoomOut, 10),
+          MapEntry(TransitionType.crossZoom, 10),
+          MapEntry(TransitionType.slideLeft, 5),
+          MapEntry(TransitionType.slideRight, 5),
+          MapEntry(TransitionType.whipPan, 10),
+          MapEntry(TransitionType.flash, 15),
+          MapEntry(TransitionType.glitch, 8),
+          MapEntry(TransitionType.rgbSplit, 6),
+          MapEntry(TransitionType.spinBlur, 6),
+        ];
+      case MontageStyle.romance:
+        return const [
+          MapEntry(TransitionType.none, 40),
+          MapEntry(TransitionType.fade, 15),
+          MapEntry(TransitionType.dissolve, 15),
+          MapEntry(TransitionType.blur, 5),
+          MapEntry(TransitionType.zoomIn, 8),
+          MapEntry(TransitionType.zoomOut, 7),
+          MapEntry(TransitionType.crossZoom, 5),
+          MapEntry(TransitionType.circleReveal, 10),
+        ];
+      case MontageStyle.birthday:
+        return const [
+          MapEntry(TransitionType.none, 30),
+          MapEntry(TransitionType.fade, 6),
+          MapEntry(TransitionType.dissolve, 5),
+          MapEntry(TransitionType.blur, 4),
+          MapEntry(TransitionType.zoomIn, 10),
+          MapEntry(TransitionType.zoomOut, 10),
+          MapEntry(TransitionType.crossZoom, 10),
+          MapEntry(TransitionType.slideLeft, 10),
+          MapEntry(TransitionType.slideRight, 10),
+          MapEntry(TransitionType.flash, 5),
+        ];
+      case MontageStyle.wedding:
+        return const [
+          MapEntry(TransitionType.none, 30),
+          MapEntry(TransitionType.fade, 18),
+          MapEntry(TransitionType.dissolve, 16),
+          MapEntry(TransitionType.blur, 6),
+          MapEntry(TransitionType.zoomIn, 8),
+          MapEntry(TransitionType.zoomOut, 7),
+          MapEntry(TransitionType.crossZoom, 5),
+          MapEntry(TransitionType.circleReveal, 10),
+        ];
+      case MontageStyle.newyear:
+        return const [
+          MapEntry(TransitionType.none, 30),
+          MapEntry(TransitionType.fade, 6),
+          MapEntry(TransitionType.dissolve, 5),
+          MapEntry(TransitionType.blur, 4),
+          MapEntry(TransitionType.zoomIn, 10),
+          MapEntry(TransitionType.zoomOut, 10),
+          MapEntry(TransitionType.crossZoom, 10),
+          MapEntry(TransitionType.slideLeft, 8),
+          MapEntry(TransitionType.slideRight, 7),
+          MapEntry(TransitionType.whipPan, 5),
+          MapEntry(TransitionType.flash, 15),
+        ];
+      case MontageStyle.nostalgia:
+        return const [
+          MapEntry(TransitionType.none, 45),
+          MapEntry(TransitionType.fade, 15),
+          MapEntry(TransitionType.dissolve, 15),
+          MapEntry(TransitionType.blur, 5),
+          MapEntry(TransitionType.zoomIn, 5),
+          MapEntry(TransitionType.zoomOut, 5),
+          MapEntry(TransitionType.crossZoom, 5),
+          MapEntry(TransitionType.circleReveal, 5),
+        ];
+    }
+  }
+
+  static TransitionType _pickWeighted(
+      List<MapEntry<TransitionType, double>> pool, math.Random r) {
+    double total = 0;
+    for (final e in pool) {
+      total += e.value;
+    }
+    if (total <= 0) return TransitionType.none;
+    double x = r.nextDouble() * total;
+    for (final e in pool) {
+      x -= e.value;
+      if (x <= 0) return e.key;
+    }
+    return pool.last.key;
+  }
+
   static List<MontageFramePlan> generate({
     required List<SmartPhotoAnalysis> analyses,
     required MontageStyle style,
@@ -193,6 +319,8 @@ class SmartMontage {
       list.add(list.removeAt(best));
     }
 
+    final pool = _themePool(theme);
+
     final plans = <MontageFramePlan>[];
     for (int i = 0; i < list.length; i++) {
       final a = list[i];
@@ -203,14 +331,21 @@ class SmartMontage {
       if (a.isFastPaced) dur -= 500;
       dur = dur.clamp(1000, 5000);
 
+      // ✅ переход по взвешенному пулу темы; похожие сцены смягчаем до диссолва
       TransitionType tr = TransitionType.none;
       if (i > 0) {
-        final pool = _familyPool(g.family);
         final dist = prev == null ? 999.0 : _colorDist(prev.dominantColor, a.dominantColor);
-        final softSubset = pool.where((t) =>
-            t == TransitionType.fade || t == TransitionType.dissolve || t == TransitionType.blur).toList();
-        final usePool = (dist < 45 && softSubset.isNotEmpty) ? softSubset : pool;
-        tr = usePool[r.nextInt(usePool.length)];
+        if (dist < 45) {
+          final soft = pool
+              .where((e) =>
+                  e.key == TransitionType.fade ||
+                  e.key == TransitionType.dissolve ||
+                  e.key == TransitionType.blur)
+              .toList();
+          tr = soft.isNotEmpty ? _pickWeighted(soft, r) : TransitionType.fade;
+        } else {
+          tr = _pickWeighted(pool, r);
+        }
       }
 
       LiveMotion motion;
@@ -243,7 +378,7 @@ class SmartMontage {
 
       final entrances = g.entrance == EntrancePolicy.soft
           ? [EntranceAnimation.fadeIn, EntranceAnimation.none, EntranceAnimation.fadeIn]
-          : [EntranceAnimation.zoomIn, EntranceAnimation.slideFromLeft, EntranceAnimation.slideFromRight, EntranceAnimation.slideFromBottom];
+          : [EntranceAnimation.zoomIn, EntranceAnimation.fadeIn, EntranceAnimation.none];
       final entrance = entrances[r.nextInt(entrances.length)];
 
       final offsets = _smartOffsets(a, canvasAspect);
@@ -266,19 +401,6 @@ class SmartMontage {
       ));
     }
     return plans;
-  }
-
-  static List<TransitionType> _familyPool(TransFamily f) {
-    switch (f) {
-      case TransFamily.soft:
-        return [TransitionType.fade, TransitionType.dissolve, TransitionType.blur];
-      case TransFamily.dynamic:
-        return [TransitionType.slideLeft, TransitionType.slideRight, TransitionType.zoomIn, TransitionType.zoomOut, TransitionType.whipPan, TransitionType.crossZoom, TransitionType.wipe];
-      case TransFamily.glitch:
-        return [TransitionType.glitch, TransitionType.rgbSplit, TransitionType.flash, TransitionType.spinBlur];
-      case TransFamily.reveal:
-        return [TransitionType.circleReveal, TransitionType.wipe, TransitionType.crossZoom, TransitionType.flash];
-    }
   }
 
   static FilterType _gradeFilter(GradePolicy g) {

@@ -8,6 +8,8 @@ import '../../../data/models/photo_layer.dart';
 // ==========================================
 // Построение перехода по типу
 // ✅ 18 переходов: 12 базовых + 6 трендовых
+// ✅ zoomIn/Out: мягкий панч 1.0↔1.08 (тренд 2024-2026)
+// ✅ crossZoom: мягкий пролёт 1.15→1.0
 // ==========================================
 Widget buildTransition(
     Widget child, Animation<double> animation, TransitionType type) {
@@ -30,17 +32,19 @@ Widget buildTransition(
                 .animate(animation),
         child: child,
       );
+    // ✅ мягкий панч-зум 1.0 → 1.08 (тренд edu/vlog)
     case TransitionType.zoomIn:
       return ScaleTransition(
-        scale: Tween<double>(begin: 0.6, end: 1.0)
+        scale: Tween<double>(begin: 1.0, end: 1.08)
             .animate(CurvedAnimation(parent: animation, curve: Curves.easeOut)),
-        child: FadeTransition(opacity: animation, child: child),
+        child: child,
       );
+    // ✅ мягкий панч-зум 1.08 → 1.0 (тренд edu/vlog)
     case TransitionType.zoomOut:
       return ScaleTransition(
-        scale: Tween<double>(begin: 1.4, end: 1.0)
+        scale: Tween<double>(begin: 1.08, end: 1.0)
             .animate(CurvedAnimation(parent: animation, curve: Curves.easeOut)),
-        child: FadeTransition(opacity: animation, child: child),
+        child: child,
       );
     case TransitionType.blur:
       return _BlurTransition(animation: animation, child: child);
@@ -79,6 +83,7 @@ Widget buildTransition(
     // ==========================================
     case TransitionType.whipPan:
       return _WhipPanTransition(animation: animation, child: child);
+    // ✅ мягкий crossZoom 1.15 → 1.0, слабый блюр
     case TransitionType.crossZoom:
       return _CrossZoomTransition(animation: animation, child: child);
     case TransitionType.flash:
@@ -264,7 +269,7 @@ class _WhipPanTransition extends StatelessWidget {
       builder: (context, c) {
         final t = animation.value.clamp(0.0, 1.0);
         final pos = Curves.easeInOutCubic.transform(t);
-        final blur = math.sin(math.pi * t) * 14.0; // максимум в середине
+        final blur = math.sin(math.pi * t) * 14.0;
         return ImageFiltered(
           imageFilter: ImageFilter.blur(sigmaX: blur, sigmaY: blur * 0.25),
           child: FractionalTranslation(
@@ -279,7 +284,7 @@ class _WhipPanTransition extends StatelessWidget {
 }
 
 // ==========================================
-// 🆕 🔍 CROSS ZOOM — «пролёт» сквозь фото (зум 1.8→1.0 с блюром)
+// 🆕 🔍 CROSS ZOOM — ✅ мягкий пролёт 1.15→1.0, слабый блюр (тренд)
 // ==========================================
 class _CrossZoomTransition extends StatelessWidget {
   final Animation<double> animation;
@@ -294,8 +299,8 @@ class _CrossZoomTransition extends StatelessWidget {
       builder: (context, c) {
         final t = animation.value.clamp(0.0, 1.0);
         final curved = Curves.easeInOut.transform(t);
-        final scale = 1.8 - 0.8 * curved;
-        final blur = (1.0 - curved) * 8.0;
+        final scale = 1.15 - 0.15 * curved;
+        final blur = (1.0 - curved) * 4.0;
         return Opacity(
           opacity: curved,
           child: ImageFiltered(
@@ -407,7 +412,7 @@ class _SpinBlurTransition extends StatelessWidget {
       builder: (context, c) {
         final t = animation.value.clamp(0.0, 1.0);
         final curved = Curves.easeOut.transform(t);
-        final angle = (1.0 - curved) * 0.6; // ~34°
+        final angle = (1.0 - curved) * 0.6;
         final blur = (1.0 - curved) * 10.0;
         final scale = 0.75 + 0.25 * curved;
         return Opacity(
@@ -448,7 +453,6 @@ class _RgbSplitTransition extends StatelessWidget {
 
         return Stack(
           children: [
-            // Красный канал
             Transform.translate(
               offset: Offset(off, -off * 0.3),
               child: Opacity(
@@ -460,7 +464,6 @@ class _RgbSplitTransition extends StatelessWidget {
                 ),
               ),
             ),
-            // Зелёный канал
             Transform.translate(
               offset: Offset(-off, off * 0.3),
               child: Opacity(
@@ -472,7 +475,6 @@ class _RgbSplitTransition extends StatelessWidget {
                 ),
               ),
             ),
-            // Синий канал
             Transform.translate(
               offset: Offset(off * 0.5, off * 0.5),
               child: Opacity(
@@ -484,7 +486,6 @@ class _RgbSplitTransition extends StatelessWidget {
                 ),
               ),
             ),
-            // Горизонтальная полоса-джиттер
             ClipRect(
               clipper: _BandClipper(0.35 + 0.1 * math.sin(t * 40), 0.12),
               child: Transform.translate(
@@ -492,7 +493,6 @@ class _RgbSplitTransition extends StatelessWidget {
                 child: c,
               ),
             ),
-            // Основной слой
             Opacity(opacity: (t / 0.6).clamp(0.0, 1.0), child: c!),
           ],
         );
@@ -503,8 +503,8 @@ class _RgbSplitTransition extends StatelessWidget {
 }
 
 class _BandClipper extends CustomClipper<Rect> {
-  final double centerY; // 0..1
-  final double height; // доля высоты
+  final double centerY;
+  final double height;
   _BandClipper(this.centerY, this.height);
 
   @override
