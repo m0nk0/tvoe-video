@@ -10,6 +10,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/theme/colors.dart';
 import '../../core/utils/project_harmonizer.dart';
+import '../../core/utils/smart_montage.dart'; // ✅ resyncBeatDurations
 import '../../data/models/video_format.dart';
 import '../../data/providers/audio_provider.dart';
 import '../../data/providers/project_provider.dart';
@@ -555,6 +556,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> with WidgetsBinding
     ref.listen(currentProjectProvider.select((p) => p.audioTrack), (prev, next) {
       if (prev?.filePath != next?.filePath) {
         if (!ref.read(isPlayingProvider)) _pauseAudio();
+        // ✅ сменили мелодию → переснять длительности под новые биты (если синк был включён)
+        SmartMontage.resyncBeatDurations(ref);
       } else if (prev?.volume != next?.volume) {
         ref.read(audioPlayerProvider).setVolume(next?.volume ?? 0.5);
       }
@@ -585,7 +588,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> with WidgetsBinding
           backgroundColor: AppColors.background,
           elevation: 0,
           leadingWidth: 160,
-          // ✅ в альбомной имя проекта — в аппбаре (в body места нет)
           title: isLandscape
               ? Text(
                   cleanName.isEmpty ? 'Новый проект' : cleanName,
@@ -707,7 +709,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> with WidgetsBinding
             ),
           ],
         ),
-        // ✅ Альбомная: превью слева во всю высоту + таймлайн справа (pro-layout).
+        // ✅ Альбомная: превью слева во всю высоту + таймлайн справа.
         //    Книжная: превью сверху + радиальное меню + таймлайн снизу.
         body: LayoutBuilder(
           builder: (context, constraints) {

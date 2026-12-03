@@ -19,10 +19,9 @@ import '../../data/services/bundled_music_service.dart';
 import '../../data/services/media_storage_service.dart';
 
 // ==========================================
-// 🧬 Умный монтаж v2: геном + диалог «что не нравится?»
-// ✅ чип-объяснение решения (доверие к магии)
-// ✅ мутация ТОЛЬКО отмеченных генов, остальные заморожены
-// ✅ 🎲 полный re-roll / 👎 целевая мутация
+// 🧬 Умный монтаж v2.3: геном + диалог «что не нравится?»
+// ✅ бит-синк: рез по РЕАЛЬНЫм онсетам → длительности неровные, как музыка
+// ✅ Apply ждёт детект битов (фикс гонки)
 // ==========================================
 class SmartMontageScreen extends ConsumerStatefulWidget {
   const SmartMontageScreen({super.key});
@@ -47,10 +46,10 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
   bool _beatSync = true;
   BeatAnalysis? _beats;
   bool _beatsLoading = false;
+  Future<BeatAnalysis>? _beatsFuture;
 
   int _seed = 1;
   MusicProfile? _musicProfile;
-  // ✅ текущий геном: живёт между re-roll/мутациями
   MontageGenome? _genome;
 
   MontageStyle get _effectiveTheme =>
@@ -72,22 +71,18 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
       genome: _genome,
     );
     if (!_beatSync || _beats == null || !_beats!.isValid) return base;
+    final cuts = _beats!.frameCuts;
     return [
-      for (int i = 0; i < base.length; i++)
-        _withBeatDuration(base[i], i, _beats!.beats),
+      for (int i = 0; i < base.length; i++) _withBeatDuration(base[i], i, cuts),
     ];
   }
 
+  // ✅ кадр = один реальный бит-интервал → длительности РАЗНЫЕ, как в музыке
   MontageFramePlan _withBeatDuration(
-      MontageFramePlan p, int i, List<double> beats) {
-    final k = p.beatsPerFrame;
-    final s = i * k;
-    if (s >= beats.length - 1) return p;
-    final e = math.min((i + 1) * k, beats.length - 1);
-    final soft = p.transition == TransitionType.fade ||
-        p.transition == TransitionType.dissolve ||
-        p.transition == TransitionType.blur;
-    final sec = (beats[e] - beats[s]).clamp(0.8, soft ? 6.0 : 3.5);
+      MontageFramePlan p, int i, List<double> cuts) {
+    if (i >= cuts.length) return p;
+    final prev = i == 0 ? 0.0 : cuts[i - 1];
+    final sec = (cuts[i] - prev).clamp(1.0, 6.0);
     return p.copyWith(durationMs: (sec * 1000).round());
   }
 
@@ -137,7 +132,7 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
       _analyses = results;
       _detected = detected;
       _analyzing = false;
-      _genome = null; // новый анализ → новый геном
+      _genome = null;
     });
 
     _autoPickMusic(detected);
@@ -152,7 +147,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
     }
   }
 
-  /// ✅ мутация гена «музыка»: другой трек той же темы (или любой bundled)
   void _repickMusic() {
     final all = ref.read(mediaStorageProvider).listMusic();
     final bundled = all.where((f) => BundledMusicService.isBundled(f)).toList();
@@ -175,7 +169,9 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
       _beatsLoading = true;
       _beats = null;
     });
-    final analysis = await BeatDetector.detectBeats(file.path);
+    final fut = BeatDetector.detectBeats(file.path);
+    _beatsFuture = fut;
+    final analysis = await fut;
     if (!mounted) return;
     final name = file.uri.pathSegments.last;
     final parts = name.split('_');
@@ -186,7 +182,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
       _beats = analysis;
       _beatsLoading = false;
       _musicProfile = MusicProfile.fromBeats(analysis, tag: tag);
-      // ✅ новая музыка → пересчитать темп, остальные гены не трогать
       _genome = _genome?.retuneTempo(_musicProfile, _seed + 555);
     });
   }
@@ -225,10 +220,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
     }
   }
 
-    // ==========================================
-  // ✅ Срез B: лист «что не нравится?» → мутация выбранных генов
-  //    Скролл контента + закреплённая CTA: без overflow в альбомной
-  // ==========================================
   Future<Set<String>?> _openDislikeSheet() {
     const genes = <String, String>{
       'music': '🎵 Музыка',
@@ -257,7 +248,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // ✅ скроллящаяся часть: заголовок + чипы
                   Flexible(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
@@ -313,7 +303,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
                       ),
                     ),
                   ),
-                  // ✅ CTA всегда видна, не уезжает за скролл
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
                     child: SizedBox(
@@ -371,11 +360,29 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
 
   Future<void> _apply() async {
     HapticFeedback.heavyImpact();
+
+    // ✅ если детект битов ещё идёт — дождаться, иначе синк молча отключится
+    if (_beatSync && _selectedMusic != null && _beats == null && _beatsFuture != null) {
+      setState(() => _beatsLoading = true);
+      try {
+        await _beatsFuture;
+      } catch (_) {}
+    }
+    if (!mounted) return;
+
     final notifier = ref.read(currentProjectProvider.notifier);
     final photos = ref.read(currentProjectProvider).photos;
     final plans = _plans;
     final beatApplied =
         _beatSync && _beats != null && _beats!.isValid && _selectedMusic != null;
+
+    SmartMontage.beatSyncEnabled = beatApplied;
+    SmartMontage.beatTempoK = plans.isNotEmpty ? plans.first.beatsPerFrame : 2;
+
+    print('🧬 APPLY: beatApplied=$beatApplied, '
+        'plan=${plans.map((p) => (p.durationMs / 1000).toStringAsFixed(1)).join('/')}s');
+
+    final durationWrites = <MapEntry<int, int>>[];
 
     notifier.beginBatch();
     try {
@@ -393,7 +400,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
           backgroundColor: 0xFF000000,
         );
 
-        notifier.updatePhotoDuration(idx, plan.durationMs);
         notifier.updatePhotoFilter(idx, plan.filter);
         notifier.updatePhotoTransition(idx, plan.transition);
         notifier.updatePhotoEntranceAnimation(idx, plan.entrance);
@@ -401,6 +407,8 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
         notifier.updatePhotoLiveMotion(idx, plan.liveMotion);
         notifier.updatePhotoOverlay(idx, plan.overlayType, plan.overlayIntensity);
         notifier.setKeyframes(idx, plan.keyframes);
+
+        durationWrites.add(MapEntry(idx, plan.durationMs));
       }
 
       if (_selectedMusic != null) {
@@ -417,6 +425,11 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
     } finally {
       notifier.endBatch();
     }
+
+    for (final w in durationWrites) {
+      notifier.updatePhotoDuration(w.key, w.value);
+    }
+    print('🧬 APPLY: записано длительностей=${durationWrites.length}');
 
     if (mounted) {
       final msg = beatApplied
@@ -515,7 +528,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
   Widget _buildContent(List<MontageFramePlan> plans) {
     final totalFaces = _analyses.fold<int>(0, (s, a) => s + a.faceCount);
     final smiles = _analyses.where((a) => a.hasSmile).length;
-    final k = plans.isNotEmpty ? plans.first.beatsPerFrame : 2;
 
     return Column(
       children: [
@@ -548,7 +560,7 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
                       HapticFeedback.selectionClick();
                       setState(() {
                         _style = s;
-                        _genome = null; // смена темы → новый геном
+                        _genome = null;
                       });
                       final effective = s == MontageStyle.auto
                           ? (_detected ?? MontageStyle.family)
@@ -589,7 +601,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
                 ),
               ),
 
-              // ✅ чип-объяснение: почему именно такой клип
               if (_genome != null) ...[
                 const SizedBox(height: 8),
                 Container(
@@ -655,7 +666,7 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
                               _beatsLoading
                                   ? 'Анализирую биты…'
                                   : (_beats != null && _beats!.isValid
-                                      ? 'Кадр = $k ${k == 1 ? 'бит' : 'бита'} • BPM ~${_beats!.bpm.round()}'
+                                      ? 'Рез по реальным битам • BPM ~${_beats!.bpm.round()}'
                                       : 'Биты не найдены — темп по стилю'),
                               style: GoogleFonts.manrope(
                                 fontSize: 11,
@@ -696,7 +707,6 @@ class _SmartMontageScreenState extends ConsumerState<SmartMontageScreen> {
           ),
         ),
 
-        // ✅ низ: 👎 целевая мутация + ✨ применить
         Container(
           color: AppColors.surface,
           padding: const EdgeInsets.all(16),

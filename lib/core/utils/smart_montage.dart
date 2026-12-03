@@ -1,8 +1,12 @@
 import 'dart:math' as math;
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../data/models/keyframe.dart';
 import '../../data/models/photo_layer.dart';
 import '../../data/models/video_project.dart';
+import '../../data/providers/project_provider.dart';
+import 'beat_detector.dart';
 import 'montage_genome.dart';
 import 'smart_analyzer.dart';
 
@@ -11,9 +15,8 @@ export 'montage_genome.dart'
 
 // ==========================================
 // 🎬 AI-режиссёр: скоринг всех 8 тем + геномный план клипа
-// ✅ движение/оверлеи/микро-зум-кейфреймы в плане
-// ✅ seed → re-roll; переходы зависят от смены сцены и энергии
-// ✅ анти-амплификация: грейд не усиливает родной тон кадра
+// ✅ бит-синк переживает смену музыки: resyncBeatDurations
+//    рез по реальным онсетам (frameCuts) → длительности неровные, как музыка
 // ==========================================
 
 class MontageFramePlan {
@@ -26,7 +29,6 @@ class MontageFramePlan {
   final FitMode fitMode;
   final double offsetX;
   final double offsetY;
-  // ✅ новые гены
   final LiveMotion liveMotion;
   final OverlayType overlayType;
   final double overlayIntensity;
@@ -81,9 +83,35 @@ class MontageFramePlan {
 }
 
 class SmartMontage {
-  // ==========================================
-  // ✅ Скоринг ВСЕХ 8 тем (вместо 4 порогов)
-  // ==========================================
+  static bool beatSyncEnabled = false;
+  static int beatTempoK = 2;
+
+  /// Переснять длительности кадров под текущий трек (при смене музыки).
+  /// ✅ рез по реальным онсетам: кадр = один бит-интервал, дыры дробим.
+  static Future<void> resyncBeatDurations(WidgetRef ref) async {
+    if (!beatSyncEnabled) return;
+    final project = ref.read(currentProjectProvider);
+    final track = project.audioTrack;
+    if (track == null || project.photos.isEmpty) return;
+    final a = await BeatDetector.detectBeats(track.filePath);
+    if (!a.isValid) return;
+    final cuts = a.frameCuts;
+    if (cuts.isEmpty) return;
+    print('🧬 RESYNC: онсетов=${a.onsets.length}, границ=${cuts.length}');
+
+    final notifier = ref.read(currentProjectProvider.notifier);
+    notifier.beginBatch();
+    try {
+      for (int i = 0; i < project.photos.length && i < cuts.length; i++) {
+        final prev = i == 0 ? 0.0 : cuts[i - 1];
+        final sec = (cuts[i] - prev).clamp(1.0, 6.0);
+        notifier.updatePhotoDuration(i, (sec * 1000).round());
+      }
+    } finally {
+      notifier.endBatch();
+    }
+  }
+
   static MontageStyle autoDetect(List<SmartPhotoAnalysis> analyses) {
     final ranked = rankThemes(analyses);
     return ranked.isEmpty ? MontageStyle.family : ranked.first.key;
@@ -140,9 +168,6 @@ class SmartMontage {
     return math.sqrt(d(0) + d(8) + d(16));
   }
 
-  // ==========================================
-  // Генерация плана по геному
-  // ==========================================
   static List<MontageFramePlan> generate({
     required List<SmartPhotoAnalysis> analyses,
     required MontageStyle style,
@@ -173,13 +198,11 @@ class SmartMontage {
       final a = list[i];
       final prev = i > 0 ? list[i - 1] : null;
 
-      // длительность
       int dur = g.baseMs;
       if (a.isSlowPaced) dur += 600;
       if (a.isFastPaced) dur -= 500;
       dur = dur.clamp(1000, 5000);
 
-      // переход: family + смена сцены
       TransitionType tr = TransitionType.none;
       if (i > 0) {
         final pool = _familyPool(g.family);
@@ -190,7 +213,6 @@ class SmartMontage {
         tr = usePool[r.nextInt(usePool.length)];
       }
 
-      // движение по политике + содержанию кадра
       LiveMotion motion;
       List<Keyframe> kfs = const [];
       switch (g.motion) {
@@ -207,7 +229,6 @@ class SmartMontage {
           break;
         case MotionPolicy.static:
           motion = LiveMotion.none;
-          // микро-зум кейфреймами, чтобы кадр не был мёртвым
           kfs = [
             Keyframe(tMs: 0, scale: 1.0),
             Keyframe(tMs: dur.toDouble(), scale: 1.06),
@@ -215,13 +236,11 @@ class SmartMontage {
           break;
       }
 
-      // ✅ грейд + анти-амплификация: не усиливаем родной тон кадра
       FilterType filter = _gradeFilter(g.grade);
       if (g.grade == GradePolicy.cool && a.mood == PhotoMood.cool) filter = FilterType.none;
       if (g.grade == GradePolicy.warm && a.mood == PhotoMood.warm) filter = FilterType.none;
       if (g.grade == GradePolicy.vivid && a.mood == PhotoMood.muted) filter = FilterType.none;
 
-      // появление
       final entrances = g.entrance == EntrancePolicy.soft
           ? [EntranceAnimation.fadeIn, EntranceAnimation.none, EntranceAnimation.fadeIn]
           : [EntranceAnimation.zoomIn, EntranceAnimation.slideFromLeft, EntranceAnimation.slideFromRight, EntranceAnimation.slideFromBottom];

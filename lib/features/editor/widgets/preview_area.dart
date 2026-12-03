@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -16,8 +17,9 @@ import '../../../data/models/photo_layer.dart';
 import '../../../data/models/text_layer.dart';
 import '../../../data/models/video_project.dart';
 import '../../../data/providers/project_provider.dart';
+import '../../../data/providers/selection_provider.dart';
 import '../playback.dart';
-import '../text_tools.dart';
+import '../text_tools.dart' hide frameIndexForMs;
 import 'transitions_render.dart';
 
 class EditorPreviewArea extends ConsumerStatefulWidget {
@@ -30,7 +32,10 @@ class EditorPreviewArea extends ConsumerStatefulWidget {
 class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with SingleTickerProviderStateMixin {
   bool _showControls = false;
   Timer? _hideTimer;
-  bool _isEditingText = false;
+  // ✅ выбранный текст: тап = выбор, выбранный тянется, тулбар сверху
+  int? _selText;
+  // ✅ индекс кадра,derived из плейхеда (не из stale-выделения)
+  int _lastFrameIdx = -1;
   late AnimationController _entranceController;
 
   ui.Size _imageSize = ui.Size.zero;
@@ -41,12 +46,14 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
   void initState() {
     super.initState();
     _entranceController = AnimationController(vsync: this, duration: const Duration(milliseconds: 500));
-    // ✅ Первый кадр: entrance проигрываем сразу, не дожидаясь смены индекса
+    // ✅ Первый кадр: entrance проигрываем сразу, индекс берём из плейхеда
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final photos = ref.read(currentProjectProvider).photos;
       if (photos.isEmpty) return;
-      final idx = ref.read(selectedPhotoIndexProvider).clamp(0, photos.length - 1);
+      final idx = frameIndexForMs(photos, ref.read(playheadMsProvider).round())
+          .clamp(0, photos.length - 1);
+      _lastFrameIdx = idx;
       _entranceController.duration = Duration(milliseconds: photos[idx].entranceDurationMs);
       _entranceController.forward(from: 0);
     });
@@ -90,7 +97,7 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
   }
 
   void _togglePlay() {
-    if (_isEditingText) setState(() => _isEditingText = false);
+    setState(() => _selText = null);
     togglePlayback(ref);
     _showControlsTemporarily();
   }
@@ -98,9 +105,7 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
   void _onStep(int delta) {
     final project = ref.read(currentProjectProvider);
     if (project.photos.isEmpty) return;
-
     final currentMs = ref.read(playheadMsProvider);
-
     int acc = 0;
     int idx = 0;
     for (int i = 0; i < project.photos.length; i++) {
@@ -108,23 +113,62 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
       acc += project.photos[i].durationMilliseconds;
       if (currentMs < acc) break;
     }
-
     final next = (idx + delta).clamp(0, project.photos.length - 1);
-
     int startMs = 0;
     for (int i = 0; i < next; i++) {
       startMs += project.photos[i].durationMilliseconds;
     }
-
     ref.read(playheadMsProvider.notifier).state = startMs.toDouble();
     _showControlsTemporarily();
   }
 
-  void _toggleTextEditing() {
+  // ✅ индексы текстов, видимых в текущий момент плейхеда
+  List<int> _visibleTextIndices(VideoProject project, double playheadMs) {
+    final out = <int>[];
+    final ms = playheadMs.round();
+    for (int i = 0; i < project.texts.length; i++) {
+      final t = project.texts[i];
+      if (ms >= t.startTimeMilliseconds && ms <= t.endTimeMilliseconds) out.add(i);
+    }
+    return out;
+  }
+
+  // ✅ кнопка «текст» в плеере: выбрать первый видимый текст / снять выбор
+  void _toggleTextSelection() {
+    final project = ref.read(currentProjectProvider);
+    final visible = _visibleTextIndices(project, ref.read(playheadMsProvider));
     setState(() {
-      _isEditingText = !_isEditingText;
-      if (_isEditingText) { _showControls = true; _hideTimer?.cancel(); }
+      if (_selText != null) {
+        _selText = null;
+      } else if (visible.isNotEmpty) {
+        _selText = visible.first;
+      } else {
+        _selText = null;
+      }
     });
+    if (_selText == null && visible.isEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('В этом моменте нет текста. Перемотай туда, где он виден.'),
+          backgroundColor: Colors.orange,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+    _showControlsTemporarily();
+  }
+
+  void _deleteSelectedText() {
+    if (_selText == null) return;
+    ref.read(currentProjectProvider.notifier).removeText(_selText!);
+    setState(() => _selText = null);
+    HapticFeedback.lightImpact();
+  }
+
+  void _editSelectedText() {
+    if (_selText == null) return;
+    ref.read(selectedTextIndexProvider.notifier).state = _selText;
+    showTextManagerSheet(context, ref);
   }
 
   void _updateTextPosition(int index, double x, double y) {
@@ -142,10 +186,13 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
   @override
   Widget build(BuildContext context) {
     final project = ref.watch(currentProjectProvider);
-    final selectedIndex = ref.watch(selectedPhotoIndexProvider);
     final isPlaying = ref.watch(isPlayingProvider);
     final hasPhotos = project.photos.isNotEmpty;
-    final safeIndex = hasPhotos ? selectedIndex.clamp(0, project.photos.length - 1) : 0;
+    // ✅ кадр всегда из плейхеда, а не из stale-выделения
+    final playheadMs = ref.watch(playheadMsProvider);
+    final safeIndex = hasPhotos
+        ? frameIndexForMs(project.photos, playheadMs.round()).clamp(0, project.photos.length - 1)
+        : 0;
     final currentPhoto = hasPhotos ? project.photos[safeIndex] : null;
 
     final currentTransition = currentPhoto?.transition ?? TransitionType.none;
@@ -162,21 +209,41 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
     ref.listen<double>(playheadMsProvider, (prev, ms) {
       final newMs = ms.toInt();
       if (_overlayTimeMs.value != newMs) _overlayTimeMs.value = newMs;
-    });
-
-    ref.listen<int>(selectedPhotoIndexProvider, (prev, next) {
-      if (prev != next && hasPhotos) {
-        _entranceController.duration = Duration(milliseconds: project.photos[next].entranceDurationMs);
-        _entranceController.forward(from: 0);
+      // ✅ текст ушёл из окна — снимаем выбор
+      if (_selText != null && !_visibleTextIndices(project, ms).contains(_selText)) {
+        setState(() => _selText = null);
+      }
+      // ✅ сменился кадр из плейхеда → перезапуск entrance (включая первый)
+      if (hasPhotos) {
+        final idx = frameIndexForMs(project.photos, ms.round());
+        if (idx != _lastFrameIdx) {
+          _lastFrameIdx = idx;
+          _entranceController.duration = Duration(milliseconds: project.photos[idx].entranceDurationMs);
+          _entranceController.forward(from: 0);
+        }
       }
     });
 
     final frameDurationMs = currentPhoto?.durationMilliseconds ?? 3000;
-    final playheadMs = ref.watch(playheadMsProvider);
     final segmentStartMs = hasPhotos ? project.photos.sublist(0, safeIndex).fold<int>(0, (s, p) => s + p.durationMilliseconds) : 0;
     final elapsedInSegment = (playheadMs - segmentStartMs).clamp(0.0, frameDurationMs.toDouble());
-    final frameProgress = elapsedInSegment / frameDurationMs;
-    final liveT = frameProgress.clamp(0.0, 1.0);
+    final liveT = (elapsedInSegment / frameDurationMs).clamp(0.0, 1.0);
+
+    // ✅ тексты: выбор тапом + drag выбранного
+    final visibleTextIdx = _visibleTextIndices(project, playheadMs);
+    final rawOverlays = buildTextOverlays(
+      project, safeIndex,
+      isEditing: _selText != null,
+      onPositionChanged: _updateTextPosition,
+    );
+    final wrappedOverlays = <Widget>[
+      for (int k = 0; k < rawOverlays.length && k < visibleTextIdx.length; k++)
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _selText = visibleTextIdx[k]),
+          child: rawOverlays[k],
+        ),
+    ];
 
     return Center(
       child: Row(
@@ -192,7 +259,9 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                   child: !hasPhotos
                       ? const Center(child: Icon(Icons.crop_portrait, size: 64, color: AppColors.textMuted))
                       : GestureDetector(
-                          onTap: _showControlsTemporarily,
+                          // ✅ одиночный тап = снять выбор текста; контролы — double-tap
+                          onTap: () => setState(() => _selText = null),
+                          onDoubleTap: _showControlsTemporarily,
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(14),
                             child: Stack(
@@ -218,18 +287,13 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                                 image: _imageSize, canvas: canvas, fitMode: currentPhoto.fitMode,
                                                 scale: currentPhoto.scale, offsetX: currentPhoto.offsetX, offsetY: currentPhoto.offsetY,
                                               );
-
                                               if (dst == null) return const SizedBox.expand();
 
                                               final cinematicResult = applyLiveMotionWithCinematic(dst, liveMotion, liveT, intensity: cinematicIntensity);
                                               final liveDst = cinematicResult.rect;
                                               final cinematicParams = cinematicResult.params;
-
-                                              // ✅ Семплируем кейфреймы в текущий момент кадра
                                               final kt = sampleKeyframes(currentPhoto.keyframes, elapsedInSegment);
 
-                                              // ✅ Transform в том же порядке, что в export_service:
-                                              //    rotate+scale вокруг центра, затем сдвиг на offset*canvas
                                               return Transform.translate(
                                                 offset: Offset(kt.offsetX * canvas.width, kt.offsetY * canvas.height),
                                                 child: Transform.rotate(
@@ -245,10 +309,8 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                                                 : Container(color: Color(currentPhoto.backgroundColor)),
                                                           ),
                                                         Positioned(
-                                                          left: liveDst.left,
-                                                          top: liveDst.top,
-                                                          width: liveDst.width,
-                                                          height: liveDst.height,
+                                                          left: liveDst.left, top: liveDst.top,
+                                                          width: liveDst.width, height: liveDst.height,
                                                           child: Opacity(
                                                             opacity: kt.opacity.clamp(0.0, 1.0),
                                                             child: currentPhoto.harmonizationMatrix != null
@@ -277,7 +339,7 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                     ),
                                   ),
                                 ),
-                                ...buildTextOverlays(project, safeIndex, isEditing: _isEditingText, onPositionChanged: _updateTextPosition),
+                                ...wrappedOverlays,
 
                                 if (frameOverlay != OverlayType.none)
                                   Positioned.fill(
@@ -285,29 +347,47 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                       child: ValueListenableBuilder<int>(
                                         valueListenable: _overlayTimeMs,
                                         builder: (context, timeMs, _) => CustomPaint(
-                                          painter: _OverlayPainter(
-                                            type: frameOverlay,
-                                            timeMs: timeMs,
-                                            intensity: frameOverlayIntensity,
-                                          ),
+                                          painter: _OverlayPainter(type: frameOverlay, timeMs: timeMs, intensity: frameOverlayIntensity),
                                         ),
                                       ),
                                     ),
                                   ),
 
-                                if (_isEditingText)
+                                // ✅ тулбар выбранного текста: удалить / изменить / готово
+                                if (_selText != null)
                                   Positioned(
-                                    top: 16, left: 16,
+                                    top: 12, left: 12, right: 12,
                                     child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                      decoration: BoxDecoration(color: Colors.yellow.withOpacity(0.9), borderRadius: BorderRadius.circular(20)),
-                                      child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                                        Icon(Icons.drag_indicator, size: 16, color: Colors.black),
-                                        SizedBox(width: 6),
-                                        Text('Перетащите текст', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black)),
-                                      ]),
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                      decoration: BoxDecoration(color: Colors.yellow.withOpacity(0.92), borderRadius: BorderRadius.circular(20)),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.drag_indicator, size: 16, color: Colors.black),
+                                          const SizedBox(width: 6),
+                                          const Expanded(
+                                            child: Text('Тяни текст пальцем', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black)),
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(Icons.delete_outline, size: 20, color: Colors.black),
+                                            tooltip: 'Удалить текст',
+                                            onPressed: _deleteSelectedText,
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(Icons.edit_outlined, size: 20, color: Colors.black),
+                                            tooltip: 'Изменить текст',
+                                            onPressed: _editSelectedText,
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(Icons.check, size: 20, color: Colors.black),
+                                            tooltip: 'Готово',
+                                            onPressed: () => setState(() => _selText = null),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
+
                                 if (_showControls)
                                   Center(
                                     child: AnimatedOpacity(
@@ -316,7 +396,6 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                         decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(40)),
-                                        // ✅ ряд кнопок сжимается под узкую колонку превью (альбомная)
                                         child: FittedBox(
                                           fit: BoxFit.scaleDown,
                                           child: Row(
@@ -326,7 +405,7 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                               IconButton(icon: Icon(isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 36), onPressed: _togglePlay),
                                               IconButton(icon: const Icon(Icons.skip_next, color: Colors.white, size: 28), disabledColor: AppColors.textMuted.withValues(alpha: 0.3), onPressed: safeIndex < project.photos.length - 1 ? () => _onStep(1) : null),
                                               const SizedBox(width: 8),
-                                              IconButton(icon: Icon(_isEditingText ? Icons.check : Icons.text_fields, color: _isEditingText ? Colors.yellow : Colors.white, size: 28), onPressed: _toggleTextEditing),
+                                              IconButton(icon: Icon(_selText != null ? Icons.check : Icons.text_fields, color: _selText != null ? Colors.yellow : Colors.white, size: 28), onPressed: _toggleTextSelection),
                                             ],
                                           ),
                                         ),

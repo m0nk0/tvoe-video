@@ -8,6 +8,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/theme/colors.dart';
 import '../../core/utils/beat_detector.dart';
+import '../../core/utils/smart_montage.dart'; // ✅ resyncBeatDurations при смене трека
 import '../../data/models/keyframe.dart';
 import '../../data/models/photo_layer.dart';
 import '../../data/models/text_layer.dart';
@@ -26,10 +27,11 @@ import 'text_tools.dart' hide frameStartMs;
 import 'widgets/preview_area.dart'; // ✅ Превью над таймлайном (портрет)
 
 // ==========================================
-// 🎬 Timeline Studio v4.7
+// 🎬 Timeline Studio v4.8
 // ✅ превью над таймлайном в портрете (единый рендер с редактором)
 // ✅ ромбики ◆ кейфреймов + лист ползунков
 // ✅ троттлинг drag плейхеда до 60 fps
+// ✅ смена музыки → переснятие длительностей под биты (если синк включён)
 // ==========================================
 class TimelineStudioScreen extends ConsumerStatefulWidget {
   const TimelineStudioScreen({super.key});
@@ -232,6 +234,14 @@ class _TimelineStudioScreenState extends ConsumerState<TimelineStudioScreen> {
     }
     ref.listen<double>(playheadMsProvider, (_, next) {
       _playheadVN.value = next;
+    });
+    // ✅ сменили мелодию → переснять длительности под новые биты + перезагрузить маркеры
+    ref.listen(currentProjectProvider.select((p) => p.audioTrack?.filePath), (prev, next) {
+      if (prev != next) {
+        SmartMontage.resyncBeatDurations(ref);
+        _editedBeats = null;
+        _loadBeats();
+      }
     });
     final isPlaying = ref.watch(isPlayingProvider);
     final notifier = ref.read(currentProjectProvider.notifier);
