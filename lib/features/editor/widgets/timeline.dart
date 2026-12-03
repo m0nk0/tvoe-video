@@ -7,21 +7,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/theme/colors.dart';
-import '../../../core/utils/overlay_render.dart'; // ✅ оверлей в миниатюре
+import '../../../core/utils/beat_detector.dart';
+import '../../../core/utils/overlay_render.dart';
 import '../../../core/utils/photo_fit.dart';
 import '../../../data/models/photo_layer.dart';
-import '../../../data/models/video_project.dart'; // ✅ OverlayType
+import '../../../data/models/video_project.dart';
 import '../../../data/providers/project_provider.dart';
 import '../../../data/providers/selection_provider.dart';
 import '../playback.dart';
 import '../sheets/photo_settings_sheet.dart';
 
-// ==========================================
-// Таймлайн: непрерывный плейхед (в мс)
-// ✅ Режим мультивыбора кадров
-// ✅ Миниатюры красятся тем же стеком, что и превью:
-//    фильтр → гармонизация → оверлей кадра (паритет цвета)
-// ==========================================
 class EditorTimeline extends ConsumerStatefulWidget {
   final double zoom;
   final ValueChanged<double> onZoomChanged;
@@ -40,6 +35,11 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
   final ScrollController _controller = ScrollController();
   bool _scrubbing = false;
 
+  bool _showBeats = true;
+  BeatAnalysis? _beats;
+  String? _lastTrackPath;
+  double _lastDurationMs = 0;
+
   static const double _padLeft = 40.0;
 
   double get _pxPerMs => (80 / 3000) * widget.zoom;
@@ -50,12 +50,41 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
     _controller.addListener(() {
       if (mounted) setState(() {});
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadBeats());
   }
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadBeats() async {
+    final project = ref.read(currentProjectProvider);
+    final track = project.audioTrack;
+    if (track == null) {
+      setState(() {
+        _beats = null;
+        _lastTrackPath = null;
+      });
+      return;
+    }
+    final totalMs = project.totalDurationMs.toDouble();
+    if (track.filePath == _lastTrackPath && totalMs == _lastDurationMs) {
+      return;
+    }
+    _lastTrackPath = track.filePath;
+    _lastDurationMs = totalMs;
+    try {
+      final analysis = await BeatDetector.detectBeats(track.filePath);
+      if (mounted) {
+        setState(() => _beats = analysis);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _beats = null);
+      }
+    }
   }
 
   double _widthOf(PhotoLayer p) =>
@@ -109,11 +138,66 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
     final photos = ref.read(currentProjectProvider).photos;
     final total =
         photos.fold<int>(0, (s, p) => s + p.durationMilliseconds).toDouble();
-    ref.read(playheadMsProvider.notifier).state = total;
+    ref.read(playheadMsProvider.notifier).state = (total - 33).clamp(0.0, total);
     if (_controller.hasClients) {
       _controller.jumpTo(_controller.position.maxScrollExtent);
     }
     setState(() {});
+  }
+
+  void _showFrameMenu(int index) {
+    final photos = ref.read(currentProjectProvider).photos;
+    if (index < 0 || index >= photos.length) return;
+    final photo = photos[index];
+    final halfDur = photo.durationMilliseconds ~/ 2;
+    
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: AppColors.error),
+              title: const Text('Удалить кадр'),
+              onTap: () {
+                Navigator.pop(ctx);
+                ref.read(currentProjectProvider.notifier).removePhoto(index);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.copy, color: AppColors.primary),
+              title: const Text('Дублировать'),
+              onTap: () {
+                Navigator.pop(ctx);
+                ref.read(currentProjectProvider.notifier).duplicatePhoto(index);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.cut, color: AppColors.primary),
+              title: const Text('Разделить пополам'),
+              enabled: photo.durationMilliseconds >= 200,
+              onTap: () {
+                Navigator.pop(ctx);
+                ref.read(currentProjectProvider.notifier).splitPhoto(index, halfDur);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings, color: AppColors.textSecondary),
+              title: const Text('Настройки кадра'),
+              onTap: () {
+                Navigator.pop(ctx);
+                showPhotoSettingsSheet(context, ref, index);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -130,6 +214,13 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
       setState(() {});
     });
 
+    ref.listen(currentProjectProvider, (prev, next) {
+      if (prev?.audioTrack?.filePath != next.audioTrack?.filePath ||
+          prev?.totalDurationMs != next.totalDurationMs) {
+        _loadBeats();
+      }
+    });
+
     final project = ref.watch(currentProjectProvider);
     final selectedIndex = ref.watch(selectedPhotoIndexProvider);
     final playheadMs = ref.watch(playheadMsProvider);
@@ -143,9 +234,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
 
     return Column(
       children: [
-        // ==========================================
-        // Шапка: плеер ИЛИ панель выделения
-        // ==========================================
         SizedBox(
           height: 32,
           child: Padding(
@@ -170,7 +258,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                           ),
                         ),
                       ),
-                      // ✅ КНОПКА "ДЛИТЕЛЬНОСТЬ ВЫБРАННЫХ"
                       Tooltip(
                         message: 'Длительность выбранных кадров',
                         child: _EdgeButton(
@@ -266,7 +353,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                           ),
                         ),
                       ),
-                      // ✅ Кнопка входа в режим выделения (с подсказкой)
                       Tooltip(
                         message: 'Выбрать несколько кадров',
                         child: GestureDetector(
@@ -297,6 +383,28 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      if (project.audioTrack != null && _beats != null)
+                        Tooltip(
+                          message: _showBeats ? 'Скрыть маркеры битов' : 'Показать маркеры битов',
+                          child: GestureDetector(
+                            onTap: () => setState(() => _showBeats = !_showBeats),
+                            child: Container(
+                              width: 40,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: _showBeats ? AppColors.primary : AppColors.surface,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                    color: AppColors.primary.withValues(alpha: 0.3)),
+                              ),
+                              child: Icon(Icons.graphic_eq,
+                                  size: 16, 
+                                  color: _showBeats ? Colors.white : AppColors.primary),
+                            ),
+                          ),
+                        ),
+                      if (project.audioTrack != null && _beats != null)
+                        const SizedBox(width: 8),
                       _ZoomControl(
                           zoom: widget.zoom, onZoomChanged: widget.onZoomChanged),
                       const SizedBox(width: 8),
@@ -309,7 +417,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
         Expanded(
           child: Stack(
             children: [
-              // ✅ УБРАНА подсказка "Нажмите Фото..." — оставлен только список
               ReorderableListView.builder(
                 scrollDirection: Axis.horizontal,
                 scrollController: _controller,
@@ -330,7 +437,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                     width: _widthOf(photo),
                     onTap: () {
                       if (isSelection) {
-                        // ✅ В режиме выделения — переключаем галочку
                         SelectionController(ref).toggle(index);
                       } else {
                         ref.read(selectedPhotoIndexProvider.notifier).state =
@@ -340,9 +446,13 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                         showPhotoSettingsSheet(context, ref, index);
                       }
                     },
+                    onLongPress: () => _showFrameMenu(index),
                   );
                 },
               ),
+
+              if (_showBeats && _beats != null && project.audioTrack != null && !isSelection)
+                ..._buildBeatMarkers(project, totalMs, offset),
 
               if (project.photos.isNotEmpty && !isSelection)
                 Positioned(
@@ -383,11 +493,51 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
       ],
     );
   }
+
+  List<Widget> _buildBeatMarkers(VideoProject project, int totalMs, double offset) {
+    if (_beats == null || totalMs <= 0) return [];
+    final markers = <Widget>[];
+    final track = project.audioTrack!;
+    final trackStartMs = track.startTime * 1000;
+    
+    for (final beatSec in _beats!.beats) {
+      final beatMs = trackStartMs + (beatSec * 1000);
+      if (beatMs < 0 || beatMs > totalMs) continue;
+      
+      final photos = project.photos;
+      double x = _padLeft;
+      double acc = 0;
+      for (int i = 0; i < photos.length; i++) {
+        final w = _widthOf(photos[i]);
+        final d = photos[i].durationMilliseconds.toDouble();
+        if (beatMs <= acc + d) {
+          final local = beatMs - acc;
+          x += d > 0 ? (local / d) * w : 0;
+          break;
+        }
+        x += w;
+        acc += d;
+      }
+
+      final screenX = x - offset;
+      if (screenX < -50 || screenX > 5000) continue;
+      
+      markers.add(
+        Positioned(
+          left: screenX,
+          top: 44,
+          bottom: 12,
+          child: Container(
+            width: 1,
+            color: AppColors.primary.withValues(alpha: 0.4),
+          ),
+        ),
+      );
+    }
+    return markers;
+  }
 }
 
-// ==========================================
-// Вспомогательные виджеты таймлайна
-// ==========================================
 class _EdgeButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
@@ -461,9 +611,6 @@ String _fmtMs(int ms) {
   return '$m:${s.toString().padLeft(2, '0')}';
 }
 
-// ==========================================
-// Миниатюра кадра (с галочкой в режиме выделения)
-// ==========================================
 class _TimelineItem extends StatelessWidget {
   final PhotoLayer photo;
   final bool isSelected;
@@ -471,6 +618,7 @@ class _TimelineItem extends StatelessWidget {
   final bool isChecked;
   final double width;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   const _TimelineItem({
     super.key,
@@ -480,6 +628,7 @@ class _TimelineItem extends StatelessWidget {
     required this.isChecked,
     required this.width,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -488,6 +637,7 @@ class _TimelineItem extends StatelessWidget {
       padding: const EdgeInsets.only(right: 4),
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -515,7 +665,6 @@ class _TimelineItem extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // ✅ Галочка в режиме выделения
                   if (selectionMode)
                     Positioned(
                       top: 4,
@@ -555,10 +704,6 @@ class _TimelineItem extends StatelessWidget {
   }
 }
 
-// ==========================================
-// Миниатюра с учётом кропа/вписывания и ПОЛНОГО цветового стека превью:
-// фильтр → гармонизация → оверлей кадра (паритет цвета с превью)
-// ==========================================
 class _FittedThumb extends StatefulWidget {
   final PhotoLayer photo;
 
@@ -607,7 +752,6 @@ class _FittedThumbState extends State<_FittedThumb> {
     } catch (_) {}
   }
 
-  // ✅ цветовой стек превью: гармонизация поверх фильтра
   Widget _graded(PhotoLayer photo, Widget child) {
     if (photo.harmonizationMatrix == null) return child;
     return ColorFiltered(
@@ -672,7 +816,6 @@ class _FittedThumbState extends State<_FittedThumb> {
                   ),
                 ),
               ),
-              // ✅ статичный оверлей кадра (t=0) — как в превью
               if (photo.overlayType != OverlayType.none)
                 Positioned.fill(
                   child: IgnorePointer(
@@ -692,9 +835,6 @@ class _FittedThumbState extends State<_FittedThumb> {
   }
 }
 
-// ==========================================
-// Треугольник плейхеда (исправлено)
-// ==========================================
 class _TrianglePainter extends CustomPainter {
   final Color color;
   _TrianglePainter({required this.color});
@@ -716,9 +856,6 @@ class _TrianglePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-// ==========================================
-// ✅ Статичный оверлей миниатюры (t=0), тот же paintOverlay что в превью
-// ==========================================
 class _ThumbOverlayPainter extends CustomPainter {
   final OverlayType type;
   final double intensity;
