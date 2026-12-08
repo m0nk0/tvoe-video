@@ -315,6 +315,22 @@ class ProjectNotifier extends StateNotifier<VideoProject> {
     state = state.copyWith(photos: newPhotos);
   }
 
+  // ✅ НОВОЕ: интенсивность фильтра 0..1 (для слайдера в шите «Эффекты»)
+  void updatePhotoFilterIntensity(int index, double intensity, {bool applyToAll = false}) {
+    if (index < 0 || index >= state.photos.length) return;
+    final clamped = intensity.clamp(0.0, 1.0);
+    _commitHistory(op: 'fint');
+    final newPhotos = List<PhotoLayer>.from(state.photos);
+    if (applyToAll) {
+      for (int i = 0; i < newPhotos.length; i++) {
+        newPhotos[i] = newPhotos[i].copyWith(filterIntensity: clamped);
+      }
+    } else {
+      newPhotos[index] = newPhotos[index].copyWith(filterIntensity: clamped);
+    }
+    state = state.copyWith(photos: newPhotos);
+  }
+
   void updatePhotoOverlay(int index, OverlayType type, double intensity, {bool applyToAll = false}) {
     if (index < 0 || index >= state.photos.length) return;
     _commitHistory();
@@ -527,7 +543,8 @@ class ProjectNotifier extends StateNotifier<VideoProject> {
     np[photoIndex] = p.copyWith(keyframes: kfs);
     state = state.copyWith(photos: np);
   }
-    void setKeyframes(int photoIndex, List<Keyframe> kfs) {
+
+  void setKeyframes(int photoIndex, List<Keyframe> kfs) {
     if (photoIndex < 0 || photoIndex >= state.photos.length) return;
     _commitHistory();
     final np = List<PhotoLayer>.from(state.photos);
@@ -536,6 +553,7 @@ class ProjectNotifier extends StateNotifier<VideoProject> {
     );
     state = state.copyWith(photos: np);
   }
+
   // ==========================================
   // Текст
   // ==========================================

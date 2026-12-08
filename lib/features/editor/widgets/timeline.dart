@@ -765,7 +765,7 @@ class _FittedThumbState extends State<_FittedThumb> {
     final photo = widget.photo;
 
     return ColorFiltered(
-      colorFilter: ColorFilter.matrix(FilterPresets.matrix(photo.filter)),
+      colorFilter: ColorFilter.matrix(FilterPresets.matrixScaled(photo.filter, photo.filterIntensity)),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final canvas = Size(constraints.maxWidth, constraints.maxHeight);

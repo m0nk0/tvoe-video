@@ -62,6 +62,8 @@ List<Widget> buildTextOverlays(
 
 // ==========================================
 // Оверлей текста на превью (с перетаскиванием)
+// ✅ БЕЗ Positioned внутри — позиционирование задаёт родительский Stack
+// ✅ Минимализм: текст + тень, без чёрной плашки у субтитров
 // ==========================================
 class TextOverlayWidget extends StatefulWidget {
   final TextLayer text;
@@ -94,7 +96,6 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
   @override
   void didUpdateWidget(covariant TextOverlayWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Сбрасываем позицию только если текст изменился (не при смене режима редактирования)
     if (oldWidget.text != widget.text) {
       _currentX = widget.text.positionX;
       _currentY = widget.text.positionY;
@@ -103,7 +104,7 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
 
   @override
   Widget build(BuildContext context) {
-    return Positioned.fill(
+    return SizedBox.expand(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onPanUpdate: widget.isEditing
@@ -118,7 +119,7 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
               }
             : null,
         child: IgnorePointer(
-          ignoring: widget.isEditing, // В режиме редактирования GestureDetector ловит тапы
+          ignoring: widget.isEditing,
           child: Align(
             alignment: Alignment(_currentX * 2 - 1, _currentY * 2 - 1),
             child: TweenAnimationBuilder<double>(
@@ -193,14 +194,19 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
       );
     }
 
-    return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.55),
-        borderRadius: BorderRadius.circular(8),
+    // ✅ Минимализм: просто текст + двойная тень для читаемости, без плашки
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Text(
+        shownText,
+        textAlign: TextAlign.center,
+        style: textStyle.copyWith(
+          shadows: [
+            Shadow(color: Colors.black.withOpacity(0.85), blurRadius: 6),
+            Shadow(color: Colors.black.withOpacity(0.5), blurRadius: 2),
+          ],
+        ),
       ),
-      child: Text(shownText, textAlign: TextAlign.center, style: textStyle),
     );
   }
 }
@@ -717,6 +723,8 @@ void showTextEditorDialog(
               } else {
                 ref.read(currentProjectProvider.notifier).addText(layer);
               }
+              // ✅ после сохранения снимаем выделение текста → чистое превью
+              ref.read(selectedTextIndexProvider.notifier).state = null;
               Navigator.pop(dialogContext);
             },
             child: Text('Сохранить',

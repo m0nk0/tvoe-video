@@ -482,7 +482,7 @@ class ExportService {
     final liveDst = cinematicResult.rect;
 
     final colorFilter =
-        ColorFilter.matrix(FilterPresets.matrix(currentPhoto.filter));
+    ColorFilter.matrix(FilterPresets.matrixScaled(currentPhoto.filter, currentPhoto.filterIntensity));
 
     final elapsedMs = frameProgress * currentPhoto.durationMilliseconds;
     final rawT = currentPhoto.entranceDurationMs > 0
@@ -852,16 +852,23 @@ class ExportService {
   }) {
     final progress = totalDurationMs > 0 ? currentTimeMs / totalDurationMs : 1.0;
 
+        // ✅ Масштаб шрифта под физическую высоту кадра, чтобы текст в MP4
+    //    был такого же относительного размера, как в превью.
+    final fontScale = (height / 600.0).clamp(0.8, 3.0);
     final textStyle = TextStyle(
       color: Color(text.colorValue),
-      fontSize: text.fontSize.toDouble(),
+      fontSize: text.fontSize.toDouble() * fontScale,
       fontWeight:
           text.fontFamily == 'Unbounded' ? FontWeight.w800 : FontWeight.w600,
       shadows: [
         Shadow(
-          color: Colors.black.withOpacity(0.7),
-          blurRadius: 4,
-          offset: const Offset(2, 2),
+          color: Colors.black.withOpacity(0.85),
+          blurRadius: 6 * fontScale,
+          offset: Offset(2 * fontScale, 2 * fontScale),
+        ),
+        Shadow(
+          color: Colors.black.withOpacity(0.5),
+          blurRadius: 2 * fontScale,
         ),
       ],
     );

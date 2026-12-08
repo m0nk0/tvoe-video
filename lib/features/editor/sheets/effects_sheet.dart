@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart'; // ✅ НОВОЕ: для HapticFeedback
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -11,6 +11,7 @@ import '../../../data/providers/project_provider.dart';
 
 // ==========================================
 // Меню эффектов (поддерживает мультивыбор)
+// ✅ НОВОЕ: слайдер интенсивности фильтра (0–100%)
 // ==========================================
 void showEffectsSheet(BuildContext context, WidgetRef ref, List<int> targets) {
   showModalBottomSheet(
@@ -43,6 +44,7 @@ class EffectsSheetContentState extends ConsumerState<EffectsSheetContent> {
   late FilterType _selectedFilter;
   late EntranceAnimation _selectedEntrance;
   late int _selectedDuration;
+  late double _filterIntensity;
   bool _applyToAll = false;
 
   bool get _isMulti => widget.targets.length > 1;
@@ -55,18 +57,19 @@ class EffectsSheetContentState extends ConsumerState<EffectsSheetContent> {
     _selectedFilter = photo.filter ?? FilterType.none;
     _selectedEntrance = photo.entranceAnimation;
     _selectedDuration = photo.entranceDurationMs;
+    _filterIntensity = photo.filterIntensity;
   }
 
   void _apply() {
-    HapticFeedback.mediumImpact(); // ✅ Тактильный отклик на применение
+    HapticFeedback.mediumImpact();
     final notifier = ref.read(currentProjectProvider.notifier);
     final targets = _applyToAll ? _allIndices() : widget.targets;
 
-    // ✅ ИСПРАВЛЕНО: пакетный режим — всё = ОДИН шаг Undo
     notifier.beginBatch();
     try {
       for (final idx in targets) {
         notifier.updatePhotoFilter(idx, _selectedFilter);
+        notifier.updatePhotoFilterIntensity(idx, _filterIntensity);
         notifier.updatePhotoEntranceAnimation(idx, _selectedEntrance);
         notifier.updatePhotoEntranceDuration(idx, _selectedDuration);
       }
@@ -143,7 +146,7 @@ class EffectsSheetContentState extends ConsumerState<EffectsSheetContent> {
 
                 return GestureDetector(
                   onTap: () {
-                    HapticFeedback.selectionClick(); // ✅ Лёгкий отклик на выбор
+                    HapticFeedback.selectionClick();
                     setState(() => _selectedFilter = filter);
                   },
                   child: Column(
@@ -163,8 +166,12 @@ class EffectsSheetContentState extends ConsumerState<EffectsSheetContent> {
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(6),
                           child: ColorFiltered(
-                            colorFilter:
-                                ColorFilter.matrix(FilterPresets.matrix(filter)),
+                            colorFilter: ColorFilter.matrix(
+                              FilterPresets.matrixScaled(
+                                filter,
+                                isSelected ? _filterIntensity : 1.0,
+                              ),
+                            ),
                             child: Image.file(
                               File(photo.imagePath),
                               fit: BoxFit.cover,
@@ -191,6 +198,44 @@ class EffectsSheetContentState extends ConsumerState<EffectsSheetContent> {
               },
             ),
           ),
+
+          // ✅ НОВОЕ: интенсивность фильтра (скрыта для «Оригинал»)
+          if (_selectedFilter != FilterType.none) ...[
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Интенсивность фильтра',
+                  style: GoogleFonts.manrope(
+                      fontSize: 13, color: AppColors.textSecondary),
+                ),
+                Text(
+                  '${(_filterIntensity * 100).round()}%',
+                  style: GoogleFonts.jetBrainsMono(
+                      fontSize: 12, color: AppColors.primary),
+                ),
+              ],
+            ),
+            SliderTheme(
+              data: SliderThemeData(
+                trackHeight: 3,
+                thumbShape:
+                    const RoundSliderThumbShape(enabledThumbRadius: 7),
+                activeTrackColor: AppColors.primary,
+                inactiveTrackColor: AppColors.surfaceLight,
+                thumbColor: AppColors.primary,
+              ),
+              child: Slider(
+                value: _filterIntensity,
+                min: 0,
+                max: 1,
+                divisions: 20,
+                onChanged: (value) =>
+                    setState(() => _filterIntensity = value),
+              ),
+            ),
+          ],
 
           const SizedBox(height: 24),
           Text(

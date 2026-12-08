@@ -32,9 +32,7 @@ class EditorPreviewArea extends ConsumerStatefulWidget {
 class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with SingleTickerProviderStateMixin {
   bool _showControls = false;
   Timer? _hideTimer;
-  // ✅ выбранный текст: тап = выбор, выбранный тянется, тулбар сверху
   int? _selText;
-  // ✅ индекс кадра,derived из плейхеда (не из stale-выделения)
   int _lastFrameIdx = -1;
   late AnimationController _entranceController;
 
@@ -46,7 +44,6 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
   void initState() {
     super.initState();
     _entranceController = AnimationController(vsync: this, duration: const Duration(milliseconds: 500));
-    // ✅ Первый кадр: entrance проигрываем сразу, индекс берём из плейхеда
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final photos = ref.read(currentProjectProvider).photos;
@@ -122,7 +119,6 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
     _showControlsTemporarily();
   }
 
-  // ✅ индексы текстов, видимых в текущий момент плейхеда
   List<int> _visibleTextIndices(VideoProject project, double playheadMs) {
     final out = <int>[];
     final ms = playheadMs.round();
@@ -133,7 +129,6 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
     return out;
   }
 
-  // ✅ кнопка «текст» в плеере: выбрать первый видимый текст / снять выбор
   void _toggleTextSelection() {
     final project = ref.read(currentProjectProvider);
     final visible = _visibleTextIndices(project, ref.read(playheadMsProvider));
@@ -165,10 +160,13 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
     HapticFeedback.lightImpact();
   }
 
+  // ✅ открываем сразу редактор выбранного текста; после сохранения — чистое превью
   void _editSelectedText() {
     if (_selText == null) return;
-    ref.read(selectedTextIndexProvider.notifier).state = _selText;
-    showTextManagerSheet(context, ref);
+    final idx = _selText!;
+    ref.read(selectedTextIndexProvider.notifier).state = idx;
+    setState(() => _selText = null);
+    showTextEditorDialog(context, ref, idx);
   }
 
   void _updateTextPosition(int index, double x, double y) {
@@ -188,7 +186,6 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
     final project = ref.watch(currentProjectProvider);
     final isPlaying = ref.watch(isPlayingProvider);
     final hasPhotos = project.photos.isNotEmpty;
-    // ✅ кадр всегда из плейхеда, а не из stale-выделения
     final playheadMs = ref.watch(playheadMsProvider);
     final safeIndex = hasPhotos
         ? frameIndexForMs(project.photos, playheadMs.round()).clamp(0, project.photos.length - 1)
@@ -209,11 +206,9 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
     ref.listen<double>(playheadMsProvider, (prev, ms) {
       final newMs = ms.toInt();
       if (_overlayTimeMs.value != newMs) _overlayTimeMs.value = newMs;
-      // ✅ текст ушёл из окна — снимаем выбор
       if (_selText != null && !_visibleTextIndices(project, ms).contains(_selText)) {
         setState(() => _selText = null);
       }
-      // ✅ сменился кадр из плейхеда → перезапуск entrance (включая первый)
       if (hasPhotos) {
         final idx = frameIndexForMs(project.photos, ms.round());
         if (idx != _lastFrameIdx) {
@@ -229,19 +224,22 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
     final elapsedInSegment = (playheadMs - segmentStartMs).clamp(0.0, frameDurationMs.toDouble());
     final liveT = (elapsedInSegment / frameDurationMs).clamp(0.0, 1.0);
 
-    // ✅ тексты: выбор тапом + drag выбранного
     final visibleTextIdx = _visibleTextIndices(project, playheadMs);
     final rawOverlays = buildTextOverlays(
       project, safeIndex,
       isEditing: _selText != null,
       onPositionChanged: _updateTextPosition,
     );
+    // ✅ Positioned.fill — ПРЯМОЙ потомок Stack; тап-обёртка ВНУТРИ него.
+    //    Так parent-data корректна и в release нет белого экрана.
     final wrappedOverlays = <Widget>[
       for (int k = 0; k < rawOverlays.length && k < visibleTextIdx.length; k++)
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _selText = visibleTextIdx[k]),
-          child: rawOverlays[k],
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _selText = visibleTextIdx[k]),
+            child: rawOverlays[k],
+          ),
         ),
     ];
 
@@ -259,7 +257,6 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                   child: !hasPhotos
                       ? const Center(child: Icon(Icons.crop_portrait, size: 64, color: AppColors.textMuted))
                       : GestureDetector(
-                          // ✅ одиночный тап = снять выбор текста; контролы — double-tap
                           onTap: () => setState(() => _selText = null),
                           onDoubleTap: _showControlsTemporarily,
                           child: ClipRRect(
@@ -279,7 +276,7 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                         animation: _entranceController,
                                         builder: (context, child) => applyEntranceAnimation(currentPhoto.entranceAnimation, _entranceController, child!),
                                         child: ColorFiltered(
-                                          colorFilter: ColorFilter.matrix(FilterPresets.matrix(currentFilter)),
+                                          colorFilter: ColorFilter.matrix(FilterPresets.matrixScaled(currentFilter, currentPhoto.filterIntensity)),
                                           child: LayoutBuilder(
                                             builder: (context, constraints) {
                                               final canvas = Size(constraints.maxWidth, constraints.maxHeight);
@@ -353,7 +350,6 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea> with Sing
                                     ),
                                   ),
 
-                                // ✅ тулбар выбранного текста: удалить / изменить / готово
                                 if (_selText != null)
                                   Positioned(
                                     top: 12, left: 12, right: 12,

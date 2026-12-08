@@ -25,7 +25,7 @@ class LicenseConfig {
   static int get maxExportSide => isPro ? 4096 : 1280;
 
   /// Текст водяного знака
-  static String get watermarkText => 'Твоё Видео';
+  static String get watermarkText => 'Твой Клип';
 
   /// Показывать ли плашку "Free" в UI экспорта
   static bool get showFreeBadge => !isPro;

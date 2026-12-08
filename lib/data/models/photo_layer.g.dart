@@ -40,6 +40,7 @@ class PhotoLayerAdapter extends TypeAdapter<PhotoLayer> {
       overlayType:
           fields[15] == null ? OverlayType.none : fields[15] as OverlayType,
       overlayIntensity: fields[16] == null ? 0.6 : fields[16] as double,
+      filterIntensity: fields[17] == null ? 1.0 : fields[17] as double,
       keyframes:
           fields[40] == null ? [] : (fields[40] as List).cast<Keyframe>(),
     );
@@ -48,7 +49,7 @@ class PhotoLayerAdapter extends TypeAdapter<PhotoLayer> {
   @override
   void write(BinaryWriter writer, PhotoLayer obj) {
     writer
-      ..writeByte(18)
+      ..writeByte(19)
       ..writeByte(0)
       ..write(obj.imagePath)
       ..writeByte(1)
@@ -83,6 +84,8 @@ class PhotoLayerAdapter extends TypeAdapter<PhotoLayer> {
       ..write(obj.overlayType)
       ..writeByte(16)
       ..write(obj.overlayIntensity)
+      ..writeByte(17)
+      ..write(obj.filterIntensity)
       ..writeByte(40)
       ..write(obj.keyframes);
   }

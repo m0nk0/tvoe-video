@@ -1,6 +1,6 @@
 import 'package:hive/hive.dart';
-import 'video_project.dart'; // ✅ ДОБАВЛЕНО: для использования OverlayType
-import 'keyframe.dart';       // ✅ Кейфреймы (под-срез 1)
+import 'video_project.dart';
+import 'keyframe.dart';
 
 part 'photo_layer.g.dart';
 
@@ -63,6 +63,20 @@ class FilterPresets {
       case FilterType.film: return film;
       case FilterType.none: default: return none;
     }
+  }
+
+  // ✅ Интенсивность 0..1: lerp(identity, filterMatrix, t).
+  //    0 = оригинал, 1 = полный фильтр. Для none возвращает identity.
+  static List<double> matrixScaled(FilterType? type, double intensity) {
+    final t = intensity.clamp(0.0, 1.0);
+    if (type == null || type == FilterType.none || t >= 1.0) return matrix(type);
+    if (t <= 0.0) return none;
+    final m = matrix(type);
+    final out = List<double>.filled(20, 0);
+    for (int i = 0; i < 20; i++) {
+      out[i] = none[i] + (m[i] - none[i]) * t;
+    }
+    return out;
   }
 
   static String label(FilterType? type) {
@@ -150,21 +164,15 @@ class PhotoLayer {
   @HiveField(11, defaultValue: 0xFF000000) final int backgroundColor;
   @HiveField(12, defaultValue: 600) final int transitionDurationMs;
   @HiveField(13, defaultValue: LiveMotion.breathe) final LiveMotion liveMotion;
-  
-  // 🎨 НОВОЕ: Матрица авто-гармонизации цвета (20 значений double)
   @HiveField(14, defaultValue: null) final List<double>? harmonizationMatrix;
+  @HiveField(15, defaultValue: OverlayType.none) final OverlayType overlayType;
+  @HiveField(16, defaultValue: 0.6) final double overlayIntensity;
 
-  // ✅ НОВОЕ: Оверлей для конкретного кадра (приоритет над глобальным)
-  @HiveField(15, defaultValue: OverlayType.none)
-  final OverlayType overlayType;
+  // ✅ НОВОЕ: интенсивность фильтра 0..1 (1 = полный фильтр, 0 = оригинал).
+  //    Индекс 17 свободен; дефолт 1.0 — старые проекты не меняют вид.
+  @HiveField(17, defaultValue: 1.0) final double filterIntensity;
 
-  @HiveField(16, defaultValue: 0.6)
-  final double overlayIntensity;
-
-  // ✅ Кейфреймы (под-срез 1): индекс 40 свободен, старые данные не трогаем.
-  // Дефолт [] — старые проекты (без поля 40) открываются без ошибок.
-  @HiveField(40, defaultValue: const [])
-  final List<Keyframe> keyframes;
+  @HiveField(40, defaultValue: const []) final List<Keyframe> keyframes;
 
   PhotoLayer({
     required this.imagePath,
@@ -184,7 +192,8 @@ class PhotoLayer {
     this.harmonizationMatrix,
     this.overlayType = OverlayType.none,
     this.overlayIntensity = 0.6,
-    this.keyframes = const [],          // ✅ кейфреймы
+    this.filterIntensity = 1.0,
+    this.keyframes = const [],
   });
 
   PhotoLayer copyWith({
@@ -205,7 +214,8 @@ class PhotoLayer {
     List<double>? harmonizationMatrix,
     OverlayType? overlayType,
     double? overlayIntensity,
-    List<Keyframe>? keyframes,          // ✅ кейфреймы
+    double? filterIntensity,
+    List<Keyframe>? keyframes,
   }) {
     return PhotoLayer(
       imagePath: imagePath ?? this.imagePath,
@@ -225,7 +235,8 @@ class PhotoLayer {
       harmonizationMatrix: harmonizationMatrix ?? this.harmonizationMatrix,
       overlayType: overlayType ?? this.overlayType,
       overlayIntensity: overlayIntensity ?? this.overlayIntensity,
-      keyframes: keyframes ?? this.keyframes,   // ✅ кейфреймы
+      filterIntensity: filterIntensity ?? this.filterIntensity,
+      keyframes: keyframes ?? this.keyframes,
     );
   }
 }
