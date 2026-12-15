@@ -17,6 +17,15 @@ import '../../../data/providers/selection_provider.dart';
 import '../playback.dart';
 import '../sheets/photo_settings_sheet.dart';
 
+// ==========================================
+// Таймлайн: непрерывный плейхед (в мс)
+// ✅ Режим мультивыбора кадров
+// ✅ Миниатюры: фильтр → гармонизация → оверлей кадра (паритет цвета)
+// ✅ Long-press меню кадра (Удалить / Дубль / Разделить / Настройки)
+// ✅ Кнопка «В конец» = total − 33мс
+// ✅ Маркеры битов + тумблер graphic_eq
+// ✅ НОВОЕ: крупный всплывающий ползунок зума 0.5×–2.5× (пункт 3 фидбека)
+// ==========================================
 class EditorTimeline extends ConsumerStatefulWidget {
   final double zoom;
   final ValueChanged<double> onZoomChanged;
@@ -39,6 +48,9 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
   BeatAnalysis? _beats;
   String? _lastTrackPath;
   double _lastDurationMs = 0;
+
+  // ✅ состояние всплывающего ползунка зума
+  bool _zoomOverlayOpen = false;
 
   static const double _padLeft = 40.0;
 
@@ -143,6 +155,10 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
       _controller.jumpTo(_controller.position.maxScrollExtent);
     }
     setState(() {});
+  }
+
+  void _openZoomOverlay() {
+    setState(() => _zoomOverlayOpen = true);
   }
 
   void _showFrameMenu(int index) {
@@ -405,8 +421,26 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                         ),
                       if (project.audioTrack != null && _beats != null)
                         const SizedBox(width: 8),
-                      _ZoomControl(
-                          zoom: widget.zoom, onZoomChanged: widget.onZoomChanged),
+                      // ✅ кнопка открытия крупного ползунка зума (пункт 3)
+                      Tooltip(
+                        message: 'Масштаб таймлайна',
+                        child: GestureDetector(
+                          onTap: _openZoomOverlay,
+                          child: Container(
+                            width: 40,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                  color: AppColors.primary
+                                      .withValues(alpha: 0.3)),
+                            ),
+                            child: const Icon(Icons.zoom_in,
+                                size: 16, color: AppColors.primary),
+                          ),
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       _EdgeButton(icon: Icons.last_page, onTap: _goEnd),
                     ],
@@ -487,6 +521,112 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                     ),
                   ),
                 ),
+
+                            // ✅ Крупный всплывающий ползунок зума (пункт 3 фидбека) — ИСПРАВЛЕНО: без overflow + кнопка закрытия
+              if (_zoomOverlayOpen)
+                Positioned.fill(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _zoomOverlayOpen = false),
+                    child: Container(
+                      color: Colors.black.withOpacity(0.55),
+                      child: Center(
+                        child: GestureDetector(
+                          onTap: () {}, // тап внутри НЕ закрывает
+                          child: Container(
+                            width: MediaQuery.of(context).size.width * 0.85,
+                            padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: AppColors.primary.withValues(alpha: 0.4)),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(Icons.zoom_in,
+                                        color: AppColors.primary, size: 20),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Масштаб таймлайна',
+                                        style: GoogleFonts.unbounded(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.textPrimary),
+                                      ),
+                                    ),
+                                    Text(
+                                      '×${widget.zoom.toStringAsFixed(2)}',
+                                      style: GoogleFonts.jetBrainsMono(
+                                          fontSize: 13,
+                                          color: AppColors.primary),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    // ✅ Кнопка закрытия
+                                    GestureDetector(
+                                      onTap: () => setState(() => _zoomOverlayOpen = false),
+                                      child: Container(
+                                        width: 28,
+                                        height: 28,
+                                        decoration: BoxDecoration(
+                                          color: AppColors.surfaceLight,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(Icons.close,
+                                            size: 16, color: AppColors.textMuted),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                SliderTheme(
+                                  data: SliderThemeData(
+                                    trackHeight: 6,
+                                    thumbShape: const RoundSliderThumbShape(
+                                        enabledThumbRadius: 10),
+                                    activeTrackColor: AppColors.primary,
+                                    inactiveTrackColor: AppColors.surfaceLight,
+                                    thumbColor: AppColors.primary,
+                                    overlayColor: AppColors.primary
+                                        .withValues(alpha: 0.2),
+                                  ),
+                                  child: Slider(
+                                    value: widget.zoom,
+                                    min: 0.5,
+                                    max: 2.5,
+                                    divisions: 40,
+                                    onChanged: widget.onZoomChanged,
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 4),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text('0.5× • обзор',
+                                          style: GoogleFonts.manrope(
+                                              fontSize: 10,
+                                              color: AppColors.textMuted)),
+                                      Text('2.5× • детально',
+                                          style: GoogleFonts.manrope(
+                                              fontSize: 10,
+                                              color: AppColors.textMuted)),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -557,48 +697,6 @@ class _EdgeButton extends StatelessWidget {
           border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
         ),
         child: Icon(icon, size: 18, color: AppColors.primary),
-      ),
-    );
-  }
-}
-
-class _ZoomControl extends StatelessWidget {
-  final double zoom;
-  final ValueChanged<double> onZoomChanged;
-
-  const _ZoomControl({required this.zoom, required this.onZoomChanged});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.remove, color: AppColors.textMuted, size: 14),
-          SizedBox(
-            width: 56,
-            child: SliderTheme(
-              data: SliderThemeData(
-                trackHeight: 3,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                activeTrackColor: AppColors.primary,
-                inactiveTrackColor: AppColors.surfaceLight,
-                thumbColor: AppColors.primary,
-                overlayColor: AppColors.primary.withValues(alpha: 0.2),
-              ),
-              child: Slider(
-                  value: zoom, min: 0.8, max: 1.3, onChanged: onZoomChanged),
-            ),
-          ),
-          const Icon(Icons.add, color: AppColors.textMuted, size: 14),
-        ],
       ),
     );
   }
