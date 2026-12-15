@@ -1,0 +1,129 @@
+Ñòðóêòóðà ïàïîê
+Ñåðèéíûé íîìåð òîìà: 6C72-1565
+C:\PROJECT\TVOE_VIDEO_NEW\LIB
+¦   main.dart
+¦   
++---core
+¦   +---constants
+¦   ¦       .gitkeep
+¦   ¦       default_templates.dart
+¦   ¦       
+¦   +---license
+¦   ¦       license_config.dart
+¦   ¦       license_provider.dart
+¦   ¦       
+¦   +---theme
+¦   ¦       .gitkeep
+¦   ¦       app_theme.dart
+¦   ¦       colors.dart
+¦   ¦       text_theme.dart
+¦   ¦       
+¦   L---utils
+¦           .gitkeep
+¦           beat_detector.dart
+¦           cinematic_render.dart
+¦           live_motion.dart
+¦           montage_genome.dart
+¦           overlay_render.dart
+¦           photo_fit.dart
+¦           project_harmonizer.dart
+¦           smart_analyzer.dart
+¦           smart_crop.dart
+¦           smart_montage.dart
+¦           
++---data
+¦   +---local
+¦   ¦       .gitkeep
+¦   ¦       
+¦   +---models
+¦   ¦       .gitkeep
+¦   ¦       audio_track.dart
+¦   ¦       audio_track.g.dart
+¦   ¦       keyframe.dart
+¦   ¦       keyframe.g.dart
+¦   ¦       photo_layer.dart
+¦   ¦       photo_layer.g.dart
+¦   ¦       template.dart
+¦   ¦       template.g.dart
+¦   ¦       text_layer.dart
+¦   ¦       text_layer.g.dart
+¦   ¦       video_format.dart
+¦   ¦       video_project.dart
+¦   ¦       video_project.g.dart
+¦   ¦       
+¦   +---providers
+¦   ¦       audio_provider.dart
+¦   ¦       media_storage_provider.dart
+¦   ¦       projects_provider.dart
+¦   ¦       project_provider.dart
+¦   ¦       selection_provider.dart
+¦   ¦       
+¦   +---repositories
+¦   ¦       .gitkeep
+¦   ¦       project_repository.dart
+¦   ¦       
+¦   L---services
+¦           bundled_music_service.dart
+¦           export_service.dart
+¦           media_storage_service.dart
+¦           
++---features
+¦   +---editor
+¦   ¦   ¦   .gitkeep
+¦   ¦   ¦   audio_tools.dart
+¦   ¦   ¦   editor_screen.dart
+¦   ¦   ¦   playback.dart
+¦   ¦   ¦   text_tools.dart
+¦   ¦   ¦   timeline_studio_screen.dart
+¦   ¦   ¦   
+¦   ¦   +---crop
+¦   ¦   ¦       crop_editor_screen.dart
+¦   ¦   ¦       
+¦   ¦   +---sheets
+¦   ¦   ¦       effects_sheet.dart
+¦   ¦   ¦       format_sheet.dart
+¦   ¦   ¦       keyframe_sheet.dart
+¦   ¦   ¦       live_motion_sheet.dart
+¦   ¦   ¦       overlays_sheet.dart
+¦   ¦   ¦       photo_settings_sheet.dart
+¦   ¦   ¦       transitions_sheet.dart
+¦   ¦   ¦       
+¦   ¦   L---widgets
+¦   ¦           preview_area.dart
+¦   ¦           radial_tool_menu.dart
+¦   ¦           timeline.dart
+¦   ¦           toolbar.dart
+¦   ¦           transitions_render.dart
+¦   ¦           
+¦   +---export
+¦   ¦       .gitkeep
+¦   ¦       export_screen.dart
+¦   ¦       
+¦   +---home
+¦   ¦       .gitkeep
+¦   ¦       home_screen.dart
+¦   ¦       
+¦   +---media_library
+¦   ¦   ¦   clip_player_screen.dart
+¦   ¦   ¦   media_library_screen.dart
+¦   ¦   ¦   
+¦   ¦   L---widgets
+¦   ¦           clips_tab.dart
+¦   ¦           empty_state.dart
+¦   ¦           import_tile.dart
+¦   ¦           music_tab.dart
+¦   ¦           photos_tab.dart
+¦   ¦           
+¦   +---onboarding
+¦   ¦       onboarding_screen.dart
+¦   ¦       
+¦   +---smart
+¦   ¦       smart_montage_screen.dart
+¦   ¦       
+¦   L---templates
+¦           .gitkeep
+¦           templates_screen.dart
+¦           
+L---widgets
+        .gitkeep
+        

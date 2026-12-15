@@ -11,9 +11,6 @@ void showLiveMotionSheet(BuildContext context, WidgetRef ref) {
   final project = ref.read(currentProjectProvider);
   
   if (project.photos.isEmpty || selectedIndex >= project.photos.length) return;
-  
-  final currentMotion = project.photos[selectedIndex].liveMotion;
-  final cinematicIntensity = project.cinematicIntensity;
 
   showModalBottomSheet(
     context: context,
@@ -26,11 +23,25 @@ void showLiveMotionSheet(BuildContext context, WidgetRef ref) {
       return SafeArea(
         child: StatefulBuilder(
           builder: (sheetContext, setSheetState) {
-            // ✅ Читаем текущее движение из проекта (обновляется при изменении)
             final currentProject = ref.read(currentProjectProvider);
             final currentPhoto = currentProject.photos[selectedIndex];
             final selectedMotion = currentPhoto.liveMotion;
             final currentIntensity = currentProject.cinematicIntensity;
+
+            // ✅ Применить движение + 3D-интенсивность ко ВСЕМ кадрам
+            void applyToAll() {
+              final notifier = ref.read(currentProjectProvider.notifier);
+              final photos = ref.read(currentProjectProvider).photos;
+              notifier.beginBatch();
+              try {
+                for (int i = 0; i < photos.length; i++) {
+                  notifier.updatePhotoLiveMotion(i, selectedMotion, applyToAll: false);
+                }
+                notifier.updateCinematicIntensity(currentIntensity);
+              } finally {
+                notifier.endBatch();
+              }
+            }
 
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
@@ -64,7 +75,6 @@ void showLiveMotionSheet(BuildContext context, WidgetRef ref) {
                   ),
                   const SizedBox(height: 16),
                   
-                  // Список режимов
                   Flexible(
                     child: ListView(
                       shrinkWrap: true,
@@ -77,7 +87,6 @@ void showLiveMotionSheet(BuildContext context, WidgetRef ref) {
                               motion,
                               applyToAll: false,
                             );
-                            // ✅ Обновляем состояние шторки
                             setSheetState(() {});
                           },
                           child: Container(
@@ -119,7 +128,6 @@ void showLiveMotionSheet(BuildContext context, WidgetRef ref) {
                   const Divider(color: AppColors.surfaceLight),
                   const SizedBox(height: 12),
 
-                  //  Слайдер интенсивности 3D-эффекта
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -180,25 +188,28 @@ void showLiveMotionSheet(BuildContext context, WidgetRef ref) {
 
                   const SizedBox(height: 16),
                   
-                  // Кнопки действий
                   Row(
                     children: [
                       Expanded(
-                        child: ElevatedButton(
+                        child: ElevatedButton.icon(
                           onPressed: () {
-                            ref.read(currentProjectProvider.notifier).updatePhotoLiveMotion(
-                              selectedIndex,
-                              selectedMotion,
-                              applyToAll: true,
-                            );
+                            applyToAll();
                             Navigator.pop(sheetContext);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('✅ Движение и 3D применены ко всем ${currentProject.photos.length} кадрам'),
+                                backgroundColor: Colors.green,
+                                duration: const Duration(seconds: 2),
+                              ),
+                            );
                           },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.surfaceLight,
                             foregroundColor: AppColors.primary,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
-                          child: Text(
+                          icon: const Icon(Icons.copy_all, size: 18),
+                          label: Text(
                             'Ко всем фото', 
                             style: GoogleFonts.manrope(fontWeight: FontWeight.w600),
                           ),

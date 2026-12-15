@@ -3,12 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/theme/colors.dart';
+import '../../../data/models/photo_layer.dart';
 import '../../../data/models/video_project.dart';
 import '../../../data/providers/project_provider.dart';
 
 // ==========================================
 // Шторка выбора оверлея + интенсивности
 // ✅ Тип применяется сразу, интенсивность — слайдером вживую
+// ✅ НОВОЕ: тумблер «применить ко всем кадрам» (пункт 1 фидбека)
 // ==========================================
 void showOverlaysSheet(BuildContext context, WidgetRef ref) {
   showModalBottomSheet(
@@ -26,7 +28,7 @@ void showOverlaysSheet(BuildContext context, WidgetRef ref) {
         minimum: EdgeInsets.only(bottom: systemBottomInset),
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(sheetContext).size.height * 0.8,
+            maxHeight: MediaQuery.of(sheetContext).size.height * 0.85,
           ),
           child: _OverlaysContent(sheetContext: sheetContext),
         ),
@@ -35,12 +37,32 @@ void showOverlaysSheet(BuildContext context, WidgetRef ref) {
   );
 }
 
-class _OverlaysContent extends ConsumerWidget {
+class _OverlaysContent extends ConsumerStatefulWidget {
   final BuildContext sheetContext;
   const _OverlaysContent({required this.sheetContext});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_OverlaysContent> createState() => _OverlaysContentState();
+}
+
+class _OverlaysContentState extends ConsumerState<_OverlaysContent> {
+  bool _applyToAll = false;
+
+  void _applyOverlayToAllFrames(OverlayType type, double intensity) {
+    final notifier = ref.read(currentProjectProvider.notifier);
+    final photos = ref.read(currentProjectProvider).photos;
+    notifier.beginBatch();
+    try {
+      for (int i = 0; i < photos.length; i++) {
+        notifier.updatePhotoOverlay(i, type, intensity, applyToAll: false);
+      }
+    } finally {
+      notifier.endBatch();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final project = ref.watch(currentProjectProvider);
     final type = project.overlayType;
     final intensity = project.overlayIntensity;
@@ -72,7 +94,9 @@ class _OverlaysContent extends ConsumerWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Применяется ко всему видео',
+            _applyToAll
+                ? 'Применится ко всем кадрам'
+                : 'Применяется ко всему видео (глобально)',
             style:
                 GoogleFonts.manrope(fontSize: 13, color: AppColors.textMuted),
           ),
@@ -92,6 +116,9 @@ class _OverlaysContent extends ConsumerWidget {
                             ref
                                 .read(currentProjectProvider.notifier)
                                 .updateOverlay(t);
+                            if (_applyToAll) {
+                              _applyOverlayToAllFrames(t, intensity);
+                            }
                           },
                         ),
                       ))
@@ -143,11 +170,14 @@ class _OverlaysContent extends ConsumerWidget {
                 value: intensity,
                 min: 0.1,
                 max: 1.0,
-                divisions: 18, // шаг 5%
+                divisions: 18,
                 onChanged: (v) {
                   ref
                       .read(currentProjectProvider.notifier)
                       .updateOverlayIntensity(v);
+                  if (_applyToAll) {
+                    _applyOverlayToAllFrames(type, v);
+                  }
                 },
               ),
             ),
@@ -169,11 +199,35 @@ class _OverlaysContent extends ConsumerWidget {
 
           const SizedBox(height: 12),
 
+          // ✅ НОВОЕ: тумблер «применить ко всем кадрам»
+          GestureDetector(
+            onTap: () => setState(() => _applyToAll = !_applyToAll),
+            child: Row(
+              children: [
+                Switch(
+                  value: _applyToAll,
+                  onChanged: (v) => setState(() => _applyToAll = v),
+                  activeColor: AppColors.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Применить ко всем кадрам',
+                    style: GoogleFonts.manrope(
+                        fontSize: 14, color: AppColors.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
           // ---- Готово ----
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: () => Navigator.pop(sheetContext),
+              onPressed: () => Navigator.pop(widget.sheetContext),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,

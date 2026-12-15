@@ -19,6 +19,7 @@ import 'transitions_sheet.dart';
 // Настройки кадра: информативная шторка
 // ✅ Кнопка закрытия ✕ — в шапке рядом с «Кадр N» (всегда видна)
 // ✅ Панель музыки открывается поверх, возврат в карточку работает
+// ✅ НОВОЕ: тумблер «применить ко всем кадрам» в пикере оверлея (пункт 1)
 // ==========================================
 void showPhotoSettingsSheet(BuildContext context, WidgetRef ref, int index) {
   showModalBottomSheet(
@@ -381,6 +382,7 @@ void showPhotoSettingsSheet(BuildContext context, WidgetRef ref, int index) {
 
 // ==========================================
 // Пикер оверлея для кадра (с поддержкой мультивыбора)
+// ✅ НОВОЕ: тумблер «применить ко всем кадрам» (пункт 1 фидбека)
 // ==========================================
 void showFrameOverlayPicker(
     BuildContext context, WidgetRef ref, List<int> targets, VoidCallback onUpdated) {
@@ -389,6 +391,7 @@ void showFrameOverlayPicker(
 
   OverlayType selectedType = firstPhoto.overlayType;
   double selectedIntensity = firstPhoto.overlayIntensity;
+  bool applyToAll = false;
 
   showModalBottomSheet(
     context: context,
@@ -521,12 +524,40 @@ void showFrameOverlayPicker(
                     ),
                   ),
                   const SizedBox(height: 16),
+
+                  // ✅ НОВОЕ: тумблер «применить ко всем кадрам»
+                  GestureDetector(
+                    onTap: () => setPickerState(() => applyToAll = !applyToAll),
+                    child: Row(
+                      children: [
+                        Switch(
+                          value: applyToAll,
+                          onChanged: (v) => setPickerState(() => applyToAll = v),
+                          activeColor: AppColors.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Применить ко всем кадрам',
+                            style: GoogleFonts.manrope(
+                                fontSize: 14, color: AppColors.textSecondary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
                       onPressed: () {
                         final notifier = ref.read(currentProjectProvider.notifier);
-                        for (final i in targets) {
+                        final photos = ref.read(currentProjectProvider).photos;
+                        final indices = applyToAll
+                            ? List.generate(photos.length, (i) => i)
+                            : targets;
+                        for (final i in indices) {
                           notifier.updatePhotoOverlay(i, selectedType, selectedIntensity);
                         }
                         Navigator.pop(pickerContext);
