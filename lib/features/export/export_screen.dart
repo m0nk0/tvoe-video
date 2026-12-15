@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart'; // ✅ kDebugMode для dev-переключателя
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
@@ -77,7 +77,7 @@ class _ExportScreenState extends State<ExportScreen> {
   int _fps = 30;
   int _coverIndex = 0;
   String? _coverPath;
-  Size? _exportedSize; // ✅ фактическое разрешение последнего экспорта
+  Size? _exportedSize;
   VideoFormat _selectedFormat = VideoFormat.formats[0];
   final TextEditingController _fileNameController = TextEditingController();
 
@@ -105,7 +105,6 @@ class _ExportScreenState extends State<ExportScreen> {
 
   // ==========================================
   // ✅ Реальное разрешение экспорта с учётом лимита Free (720p) / Pro (без лимита).
-  //    Та же формула, что в ExportService — UI и сервис не расходятся.
   // ==========================================
   Size _effectiveSize(VideoFormat f) {
     final maxSide = LicenseConfig.maxExportSide;
@@ -113,9 +112,24 @@ class _ExportScreenState extends State<ExportScreen> {
     return Size((f.width * s).round().toDouble(), (f.height * s).round().toDouble());
   }
 
+  // ✅ Подпись под каждым вариантом качества: разрешение + примерный размер + описание
+  String _qualityInfo(ExportQuality q, Size eff) {
+    final longSide = math.max(eff.width, eff.height).round();
+    final shortSide = math.min(eff.width, eff.height).round();
+    final secs = widget.project.totalDurationMs / 1000.0;
+    final bitrate = (longSide * shortSide * _fps * 0.12 * q.multiplier)
+        .clamp(1500000, 20000000);
+    final mb = (bitrate / 8 * secs / 1024 / 1024).round();
+    final tag = q == ExportQuality.low
+        ? 'быстро, малый файл'
+        : q == ExportQuality.high
+            ? 'макс. детализация'
+            : 'баланс размера и качества';
+    return '$shortSide×$longSide • ~$mb МБ • $tag';
+  }
+
   // ==========================================
   // ✅ DEV-переключатель Pro: только в debug-сборке.
-  //    В release (APK для тестеров / free в сторе) строка не рендерится вовсе.
   // ==========================================
   Widget _buildDevLicenseSwitch() {
     if (!kDebugMode) return const SizedBox.shrink();
@@ -173,7 +187,7 @@ class _ExportScreenState extends State<ExportScreen> {
       _savedClipPath = null;
       _coverPath = null;
       _hasAudio = false;
-      _exportedSize = _effectiveSize(_selectedFormat); // ✅ запоминаем факт
+      _exportedSize = _effectiveSize(_selectedFormat);
     });
     try {
       final result = await ExportService.exportVideo(
@@ -519,7 +533,6 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   Widget _buildIdleState() {
-    // ✅ честное разрешение будущего файла
     final eff = _effectiveSize(_selectedFormat);
     final isPro = LicenseConfig.isPro;
 
@@ -540,7 +553,6 @@ class _ExportScreenState extends State<ExportScreen> {
         ),
         const SizedBox(height: 12),
         const _LicenseBadge(),
-        // ✅ dev-переключатель Pro (в release не рендерится)
         _buildDevLicenseSwitch(),
         const SizedBox(height: 12),
         Text(
@@ -580,7 +592,6 @@ class _ExportScreenState extends State<ExportScreen> {
             ),
           ),
         ),
-        // ✅ Честно: какое разрешение ПОЛУЧИТСЯ в файле при текущем тарифе
         const SizedBox(height: 6),
         Text(
           isPro
@@ -593,35 +604,75 @@ class _ExportScreenState extends State<ExportScreen> {
           ),
           textAlign: TextAlign.center,
         ),
-        const SizedBox(height: 12),
-        Row(
+        const SizedBox(height: 16),
+
+        // ✅ НОВОЕ: пояснение Эконом/Стандарт/Высокое (пункт 5 фидбека)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text('Качество',
+              style: GoogleFonts.manrope(fontSize: 12, color: AppColors.textMuted)),
+        ),
+        const SizedBox(height: 6),
+        Column(
           children: ExportQuality.values.map((q) {
             final active = _quality == q;
-            return Expanded(
-              child: GestureDetector(
-                onTap: () => setState(() => _quality = q),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
-                    color: active ? AppColors.primary : AppColors.surfaceLight,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                        color: AppColors.primary.withOpacity(active ? 0.6 : 0.2)),
-                  ),
-                  child: Text(
-                    q.label,
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.manrope(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: active ? Colors.white : AppColors.textSecondary),
-                  ),
+            final info = _qualityInfo(q, eff);
+            return GestureDetector(
+              onTap: () => setState(() => _quality = q),
+              child: Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: active
+                      ? AppColors.primary.withOpacity(0.15)
+                      : AppColors.surfaceLight,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: active
+                          ? AppColors.primary
+                          : AppColors.primary.withOpacity(0.2),
+                      width: active ? 2 : 1),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      active ? Icons.radio_button_checked : Icons.radio_button_off,
+                      color: active ? AppColors.primary : AppColors.textMuted,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            q.label,
+                            style: GoogleFonts.manrope(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: active
+                                    ? AppColors.primary
+                                    : AppColors.textPrimary),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            info,
+                            style: GoogleFonts.manrope(
+                                fontSize: 11,
+                                color: AppColors.textMuted,
+                                height: 1.3),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             );
           }).toList(),
         ),
+
         const SizedBox(height: 10),
         Row(
           children: [24, 30].map((f) {
@@ -784,7 +835,6 @@ class _ExportScreenState extends State<ExportScreen> {
             style: GoogleFonts.jetBrainsMono(fontSize: 16, color: AppColors.textSecondary),
             textAlign: TextAlign.center,
           ),
-          // ✅ факт: в каком разрешении реально сохранено
           if (_exportedSize != null) ...[
             const SizedBox(height: 4),
             Text(
