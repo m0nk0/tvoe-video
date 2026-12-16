@@ -1,9 +1,7 @@
 import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
-
 import '../../core/theme/colors.dart';
 import '../../data/models/photo_layer.dart';
 import '../../data/models/text_layer.dart';
@@ -13,7 +11,6 @@ import '../../data/providers/project_provider.dart';
 // ==========================================
 // Хелперы таймлайна
 // ==========================================
-
 int frameStartMs(List<PhotoLayer> photos, int index) {
   int sum = 0;
   for (int i = 0; i < index && i < photos.length; i++) {
@@ -64,8 +61,8 @@ List<Widget> buildTextOverlays(
 
 // ==========================================
 // Оверлей текста на превью (с перетаскиванием)
-// ✅ БЕЗ Positioned внутри — позиционирование задаёт родительский Stack
-// ✅ Минимализм: текст + тень, без чёрной плашки у субтитров
+// ✅ ИСПРАВЛЕНО: Убран IgnorePointer, тапы проходят всегда
+// ✅ Drag работает только при isEditing
 // ==========================================
 class TextOverlayWidget extends StatefulWidget {
   final TextLayer text;
@@ -109,57 +106,60 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
     return SizedBox.expand(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        // ✅ Драг разрешен ТОЛЬКО если этот текст сейчас редактируется
         onPanUpdate: widget.isEditing
             ? (details) {
                 final size = context.size;
                 if (size == null) return;
                 setState(() {
-                  _currentX = (_currentX + details.delta.dx / size.width).clamp(0.0, 1.0);
-                  _currentY = (_currentY + details.delta.dy / size.height).clamp(0.0, 1.0);
+                  _currentX =
+                      (_currentX + details.delta.dx / size.width).clamp(0.0, 1.0);
+                  _currentY =
+                      (_currentY + details.delta.dy / size.height).clamp(0.0, 1.0);
                 });
                 widget.onPositionChanged?.call(_currentX, _currentY);
               }
             : null,
-        child: IgnorePointer(
-          ignoring: widget.isEditing,
-          child: Align(
-            alignment: Alignment(_currentX * 2 - 1, _currentY * 2 - 1),
-            child: TweenAnimationBuilder<double>(
-              key: ValueKey('${widget.text.text}_${widget.text.startTimeMilliseconds}_${widget.frameIndex}'),
-              tween: Tween(begin: 0.0, end: 1.0),
-              duration: const Duration(milliseconds: 600),
-              curve: Curves.easeOut,
-              builder: (context, t, _) {
-                Widget content = _buildContent(t);
-                if (widget.isEditing) {
-                  content = Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.yellow, width: 2),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: content,
+        // ✅ Убрали IgnorePointer! Теперь тапы проходят всегда к родителю
+        child: Align(
+          alignment: Alignment(_currentX * 2 - 1, _currentY * 2 - 1),
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey(
+                '${widget.text.text}_${widget.text.startTimeMilliseconds}_${widget.frameIndex}'),
+            tween: Tween(begin: 0.0, end: 1.0),
+            duration: const Duration(milliseconds: 600),
+            curve: Curves.easeOut,
+            builder: (context, t, _) {
+              Widget content = _buildContent(t);
+              // Желтая рамка только при редактировании
+              if (widget.isEditing) {
+                content = Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.yellow, width: 2),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: content,
+                );
+              }
+              switch (widget.text.animation) {
+                case AnimationType.none:
+                  return content;
+                case AnimationType.fadeIn:
+                  return Opacity(opacity: t.clamp(0.0, 1.0), child: content);
+                case AnimationType.slideUp:
+                  return Transform.translate(
+                    offset: Offset(0, (1 - t) * 40),
+                    child: Opacity(opacity: t.clamp(0.0, 1.0), child: content),
                   );
-                }
-                switch (widget.text.animation) {
-                  case AnimationType.none:
-                    return content;
-                  case AnimationType.fadeIn:
-                    return Opacity(opacity: t.clamp(0.0, 1.0), child: content);
-                  case AnimationType.slideUp:
-                    return Transform.translate(
-                      offset: Offset(0, (1 - t) * 40),
-                      child: Opacity(opacity: t.clamp(0.0, 1.0), child: content),
-                    );
-                  case AnimationType.slideDown:
-                    return Transform.translate(
-                      offset: Offset(0, -(1 - t) * 40),
-                      child: Opacity(opacity: t.clamp(0.0, 1.0), child: content),
-                    );
-                  case AnimationType.typewriter:
-                    return content;
-                }
-              },
-            ),
+                case AnimationType.slideDown:
+                  return Transform.translate(
+                    offset: Offset(0, -(1 - t) * 40),
+                    child: Opacity(opacity: t.clamp(0.0, 1.0), child: content),
+                  );
+                case AnimationType.typewriter:
+                  return content;
+              }
+            },
           ),
         ),
       ),
@@ -169,9 +169,9 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
   Widget _buildContent(double t) {
     final color = Color(widget.text.colorValue);
     final isTitle = widget.text.fontFamily == 'Unbounded';
-
     final shownText = widget.text.animation == AnimationType.typewriter
-        ? widget.text.text.substring(0, (widget.text.text.length * t.clamp(0.0, 1.0)).round())
+        ? widget.text.text.substring(
+            0, (widget.text.text.length * t.clamp(0.0, 1.0)).round())
         : widget.text.text;
 
     final textStyle = isTitle
@@ -195,7 +195,6 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
         child: Text(shownText, textAlign: TextAlign.center, style: textStyle),
       );
     }
-
     // ✅ Минимализм: просто текст + двойная тень для читаемости, без плашки
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -218,7 +217,6 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
 // ==========================================
 void showTextManagerSheet(BuildContext context, WidgetRef ref) {
   final project = ref.read(currentProjectProvider);
-
   if (project.photos.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -239,7 +237,6 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
     ),
     builder: (sheetContext) {
       final systemBottomInset = MediaQuery.of(sheetContext).padding.bottom;
-
       return SafeArea(
         top: false,
         minimum: EdgeInsets.only(bottom: systemBottomInset),
@@ -247,7 +244,6 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
           builder: (sheetContext, setSheetState) {
             final texts = ref.read(currentProjectProvider).texts;
             final photos = ref.read(currentProjectProvider).photos;
-
             return SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
               child: Column(
@@ -268,19 +264,18 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                   Text(
                     'Текст на видео',
                     style: GoogleFonts.unbounded(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary),
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary),
                   ),
                   const SizedBox(height: 16),
-
                   if (texts.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
                         'Пока нет текста. Добавьте заголовок или субтитры.',
                         style: GoogleFonts.manrope(
-                            fontSize: 14, color: AppColors.textMuted),
+                          fontSize: 14, color: AppColors.textMuted),
                       ),
                     )
                   else
@@ -297,7 +292,7 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                           color: AppColors.surfaceLight,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                              color: AppColors.primary.withOpacity(0.2)),
+                            color: AppColors.primary.withOpacity(0.2)),
                         ),
                         child: Row(
                           children: [
@@ -316,15 +311,15 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.manrope(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppColors.textPrimary),
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textPrimary),
                                   ),
                                   Text(
                                     '${isTitle ? 'Заголовок' : 'Субтитры'} • кадр ${frame + 1}',
                                     style: GoogleFonts.manrope(
-                                        fontSize: 11,
-                                        color: AppColors.textMuted),
+                                      fontSize: 11,
+                                      color: AppColors.textMuted),
                                   ),
                                 ],
                               ),
@@ -351,7 +346,6 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                         ),
                       );
                     }),
-
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
@@ -365,13 +359,13 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
+                          borderRadius: BorderRadius.circular(12)),
                       ),
                       icon: const Icon(Icons.add),
                       label: Text(
                         'Добавить текст',
                         style: GoogleFonts.manrope(
-                            fontSize: 15, fontWeight: FontWeight.w600),
+                          fontSize: 15, fontWeight: FontWeight.w600),
                       ),
                     ),
                   ),
@@ -389,7 +383,10 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
 // Перемещаемая панель редактирования текста (пункт 4 фидбека)
 // ==========================================
 void showTextEditorDialog(
-    BuildContext context, WidgetRef ref, int? editIndex) {
+  BuildContext context,
+  WidgetRef ref,
+  int? editIndex,
+) {
   final overlay = Overlay.of(context);
   late OverlayEntry entry;
   entry = OverlayEntry(
@@ -427,9 +424,16 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
   late double _positionX;
 
   static const _swatches = <int>[
-    0xFFFFFFFF, 0xFF000000, 0xFFD946EF, 0xFFF59E0B,
-    0xFFEF4444, 0xFF10B981, 0xFF3B82F6, 0xFFEC4899,
-    0xFF8B5CF6, 0xFF14B8A6,
+    0xFFFFFFFF,
+    0xFF000000,
+    0xFFD946EF,
+    0xFFF59E0B,
+    0xFFEF4444,
+    0xFF10B981,
+    0xFF3B82F6,
+    0xFFEC4899,
+    0xFF8B5CF6,
+    0xFF14B8A6,
   ];
 
   @override
@@ -475,7 +479,8 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
       end = existing.endTimeMilliseconds;
     } else {
       start = photos.isEmpty ? 0 : frameStartMs(photos, frameIndex);
-      end = start + (photos.isEmpty ? 3000 : photos[frameIndex].durationMilliseconds);
+      end = start +
+          (photos.isEmpty ? 3000 : photos[frameIndex].durationMilliseconds);
     }
     final layer = TextLayer(
       text: trimmed,
@@ -542,7 +547,8 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                   },
                   child: Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
                       color: AppColors.primary.withValues(alpha: 0.12),
                       borderRadius:
@@ -559,9 +565,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                                 ? 'Новый текст'
                                 : 'Редактировать текст',
                             style: GoogleFonts.unbounded(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary),
                           ),
                         ),
                         IconButton(
@@ -588,7 +594,7 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                           decoration: InputDecoration(
                             hintText: 'Введите текст…',
                             hintStyle: TextStyle(
-                                color: AppColors.textMuted.withOpacity(0.6)),
+                              color: AppColors.textMuted.withOpacity(0.6)),
                             filled: true,
                             fillColor: AppColors.surfaceLight,
                             border: OutlineInputBorder(
@@ -652,10 +658,10 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                                   color: Color(v),
                                   shape: BoxShape.circle,
                                   border: Border.all(
-                                      color: sel
-                                          ? AppColors.primary
-                                          : Colors.white24,
-                                      width: sel ? 3 : 1),
+                                    color: sel
+                                        ? AppColors.primary
+                                        : Colors.white24,
+                                    width: sel ? 3 : 1),
                                 ),
                               ),
                             );
@@ -743,7 +749,7 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12)),
+                              borderRadius: BorderRadius.circular(12)),
                           ),
                           icon: const Icon(Icons.check, size: 18),
                           label: Text('Сохранить',
@@ -771,9 +777,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
           color: selected ? AppColors.primary : AppColors.surfaceLight,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-              color: selected
-                  ? AppColors.primary
-                  : AppColors.primary.withOpacity(0.3)),
+            color: selected
+                ? AppColors.primary
+                : AppColors.primary.withOpacity(0.3)),
         ),
         child: Text(
           label,
