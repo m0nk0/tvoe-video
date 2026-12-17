@@ -1,3 +1,4 @@
+
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,8 +62,6 @@ List<Widget> buildTextOverlays(
 
 // ==========================================
 // Оверлей текста на превью (с перетаскиванием)
-// ✅ ИСПРАВЛЕНО: Убран IgnorePointer, тапы проходят всегда
-// ✅ Drag работает только при isEditing
 // ==========================================
 class TextOverlayWidget extends StatefulWidget {
   final TextLayer text;
@@ -106,7 +105,6 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
     return SizedBox.expand(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        // ✅ Драг разрешен ТОЛЬКО если этот текст сейчас редактируется
         onPanUpdate: widget.isEditing
             ? (details) {
                 final size = context.size;
@@ -120,7 +118,6 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
                 widget.onPositionChanged?.call(_currentX, _currentY);
               }
             : null,
-        // ✅ Убрали IgnorePointer! Теперь тапы проходят всегда к родителю
         child: Align(
           alignment: Alignment(_currentX * 2 - 1, _currentY * 2 - 1),
           child: TweenAnimationBuilder<double>(
@@ -131,7 +128,7 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
             curve: Curves.easeOut,
             builder: (context, t, _) {
               Widget content = _buildContent(t);
-              // Желтая рамка только при редактировании
+
               if (widget.isEditing) {
                 content = Container(
                   decoration: BoxDecoration(
@@ -141,6 +138,7 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
                   child: content,
                 );
               }
+
               switch (widget.text.animation) {
                 case AnimationType.none:
                   return content;
@@ -195,7 +193,7 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
         child: Text(shownText, textAlign: TextAlign.center, style: textStyle),
       );
     }
-    // ✅ Минимализм: просто текст + двойная тень для читаемости, без плашки
+
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Text(
@@ -266,7 +264,8 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                     style: GoogleFonts.unbounded(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary),
+                      color: AppColors.textPrimary,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   if (texts.isEmpty)
@@ -275,7 +274,9 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                       child: Text(
                         'Пока нет текста. Добавьте заголовок или субтитры.',
                         style: GoogleFonts.manrope(
-                          fontSize: 14, color: AppColors.textMuted),
+                          fontSize: 14,
+                          color: AppColors.textMuted,
+                        ),
                       ),
                     )
                   else
@@ -284,15 +285,17 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                       final frame =
                           frameIndexForMs(photos, t.startTimeMilliseconds);
                       final isTitle = t.fontFamily == 'Unbounded';
+
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
                         decoration: BoxDecoration(
                           color: AppColors.surfaceLight,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: AppColors.primary.withOpacity(0.2)),
+                            color: AppColors.primary.withOpacity(0.2),
+                          ),
                         ),
                         child: Row(
                           children: [
@@ -313,28 +316,36 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                                     style: GoogleFonts.manrope(
                                       fontSize: 14,
                                       fontWeight: FontWeight.w600,
-                                      color: AppColors.textPrimary),
+                                      color: AppColors.textPrimary,
+                                    ),
                                   ),
                                   Text(
                                     '${isTitle ? 'Заголовок' : 'Субтитры'} • кадр ${frame + 1}',
                                     style: GoogleFonts.manrope(
                                       fontSize: 11,
-                                      color: AppColors.textMuted),
+                                      color: AppColors.textMuted,
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.edit_outlined,
-                                  color: AppColors.textSecondary, size: 20),
+                              icon: const Icon(
+                                Icons.edit_outlined,
+                                color: AppColors.textSecondary,
+                                size: 20,
+                              ),
                               onPressed: () {
                                 Navigator.pop(sheetContext);
                                 showTextEditorDialog(context, ref, index);
                               },
                             ),
                             IconButton(
-                              icon: const Icon(Icons.delete_outline,
-                                  color: AppColors.error, size: 20),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: AppColors.error,
+                                size: 20,
+                              ),
                               onPressed: () {
                                 ref
                                     .read(currentProjectProvider.notifier)
@@ -359,13 +370,16 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
                       icon: const Icon(Icons.add),
                       label: Text(
                         'Добавить текст',
                         style: GoogleFonts.manrope(
-                          fontSize: 15, fontWeight: FontWeight.w600),
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
@@ -380,34 +394,40 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
 }
 
 // ==========================================
-// Перемещаемая панель редактирования текста (пункт 4 фидбека)
+// Перемещаемая панель редактирования текста
 // ==========================================
 void showTextEditorDialog(
   BuildContext context,
   WidgetRef ref,
-  int? editIndex,
-) {
+  int? editIndex, {
+  GlobalKey? boundsKey,
+}) {
   final overlay = Overlay.of(context);
   late OverlayEntry entry;
+
   entry = OverlayEntry(
     builder: (_) => _DraggableTextEditor(
       ref: ref,
       editIndex: editIndex,
+      boundsKey: boundsKey,
       onClose: () => entry.remove(),
     ),
   );
+
   overlay.insert(entry);
 }
 
 class _DraggableTextEditor extends StatefulWidget {
   final WidgetRef ref;
   final int? editIndex;
+  final GlobalKey? boundsKey;
   final VoidCallback onClose;
 
   const _DraggableTextEditor({
     required this.ref,
     required this.editIndex,
     required this.onClose,
+    this.boundsKey,
   });
 
   @override
@@ -415,7 +435,10 @@ class _DraggableTextEditor extends StatefulWidget {
 }
 
 class _DraggableTextEditorState extends State<_DraggableTextEditor> {
-  Offset _pos = const Offset(20, 80);
+  Offset _pos = const Offset(12, 12);
+
+  final GlobalKey _panelKey = GlobalKey();
+
   late TextEditingController _controller;
   late String _style;
   late AnimationType _animation;
@@ -439,11 +462,13 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
   @override
   void initState() {
     super.initState();
+
     final project = widget.ref.read(currentProjectProvider);
     final existing = widget.editIndex != null &&
             widget.editIndex! < project.texts.length
         ? project.texts[widget.editIndex!]
         : null;
+
     _controller = TextEditingController(text: existing?.text ?? '');
     _style = existing?.fontFamily ?? 'Unbounded';
     _animation = existing?.animation ?? AnimationType.fadeIn;
@@ -458,22 +483,82 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
     super.dispose();
   }
 
+  /// Возвращает границы превью в координатах Overlay.
+  /// Если boundsKey не передан или область ещё не готова,
+  /// используется весь экран.
+  Rect _resolveBounds(BuildContext context) {
+    final screenSize = MediaQuery.of(context).size;
+    final fallback = Rect.fromLTWH(
+      0,
+      0,
+      screenSize.width,
+      screenSize.height,
+    );
+
+    final boundsContext = widget.boundsKey?.currentContext;
+    if (boundsContext == null) return fallback;
+
+    final boundsObject = boundsContext.findRenderObject();
+    final overlayObject = Overlay.of(context).context.findRenderObject();
+
+    if (boundsObject is! RenderBox ||
+        overlayObject is! RenderBox ||
+        !boundsObject.hasSize ||
+        !overlayObject.hasSize) {
+      return fallback;
+    }
+
+    final topLeft = boundsObject.localToGlobal(
+      Offset.zero,
+      ancestor: overlayObject,
+    );
+
+    return topLeft & boundsObject.size;
+  }
+
+  /// Перемещение панели с ограничением её границами превью.
+  void _movePanel(Offset delta, Rect bounds) {
+    final panelObject = _panelKey.currentContext?.findRenderObject();
+
+    final panelSize = panelObject is RenderBox && panelObject.hasSize
+        ? panelObject.size
+        : Size(
+            math.min(360.0, math.max(1.0, bounds.width - 16)),
+            math.min(200.0, math.max(1.0, bounds.height - 16)),
+          );
+
+    final maxX = math.max(0.0, bounds.width - panelSize.width);
+    final maxY = math.max(0.0, bounds.height - panelSize.height);
+
+    setState(() {
+      _pos = Offset(
+        (_pos.dx + delta.dx).clamp(0.0, maxX),
+        (_pos.dy + delta.dy).clamp(0.0, maxY),
+      );
+    });
+  }
+
   void _save() {
     final trimmed = _controller.text.trim();
+
     if (trimmed.isEmpty) {
       widget.onClose();
       return;
     }
+
     final photos = widget.ref.read(currentProjectProvider).photos;
     final frameIndex = widget.ref
         .read(selectedPhotoIndexProvider)
         .clamp(0, photos.isEmpty ? 0 : photos.length - 1);
+
     int start, end;
+
     final project = widget.ref.read(currentProjectProvider);
     final existing = widget.editIndex != null &&
             widget.editIndex! < project.texts.length
         ? project.texts[widget.editIndex!]
         : null;
+
     if (existing != null) {
       start = existing.startTimeMilliseconds;
       end = existing.endTimeMilliseconds;
@@ -482,6 +567,7 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
       end = start +
           (photos.isEmpty ? 3000 : photos[frameIndex].durationMilliseconds);
     }
+
     final layer = TextLayer(
       text: trimmed,
       fontFamily: _style,
@@ -493,6 +579,7 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
       positionX: _positionX,
       positionY: _style == 'Unbounded' ? 0.15 : 0.85,
     );
+
     if (widget.editIndex != null) {
       widget.ref
           .read(currentProjectProvider.notifier)
@@ -500,268 +587,332 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
     } else {
       widget.ref.read(currentProjectProvider.notifier).addText(layer);
     }
+
     widget.ref.read(selectedTextIndexProvider.notifier).state = null;
     widget.onClose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final mq = MediaQuery.of(context).size;
-    final panelW = math.min(360.0, mq.width - 24);
+    final bounds = _resolveBounds(context);
+
+    final panelW = math.min(
+      360.0,
+      math.max(1.0, bounds.width - 16),
+    );
+
+    final maxPanelHeight = math.max(1.0, bounds.height - 16);
+
     return Positioned(
-      left: _pos.dx,
-      top: _pos.dy,
-      child: GestureDetector(
-        onPanUpdate: (d) {
-          setState(() {
-            _pos = Offset(
-              (_pos.dx + d.delta.dx).clamp(0.0, mq.width - panelW),
-              (_pos.dy + d.delta.dy).clamp(0.0, mq.height - 200),
-            );
-          });
-        },
-        child: Material(
-          color: Colors.transparent,
-          child: Container(
-            width: panelW,
-            constraints: BoxConstraints(maxHeight: mq.height - 40),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.primary.withValues(alpha: 0.4)),
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 16)],
+      left: bounds.left + _pos.dx,
+      top: bounds.top + _pos.dy,
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          key: _panelKey,
+          width: panelW,
+          constraints: BoxConstraints(maxHeight: maxPanelHeight),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: AppColors.primary.withValues(alpha: 0.4),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // ✅ Шапка-ручка для перетаскивания
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanUpdate: (d) {
-                    setState(() {
-                      _pos = Offset(
-                        (_pos.dx + d.delta.dx).clamp(0.0, mq.width - panelW),
-                        (_pos.dy + d.delta.dy).clamp(0.0, mq.height - 200),
-                      );
-                    });
-                  },
-                  child: Container(
-                    width: double.infinity,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.12),
-                      borderRadius:
-                          const BorderRadius.vertical(top: Radius.circular(16)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.drag_indicator,
-                            color: AppColors.primary, size: 20),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            widget.editIndex == null
-                                ? 'Новый текст'
-                                : 'Редактировать текст',
-                            style: GoogleFonts.unbounded(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close,
-                              size: 20, color: AppColors.textMuted),
-                          onPressed: widget.onClose,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                        ),
-                      ],
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.4),
+                blurRadius: 16,
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Шапка — единственная область для перетаскивания панели.
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanUpdate: (details) {
+                  _movePanel(details.delta, bounds);
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(16),
                     ),
                   ),
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TextField(
-                          controller: _controller,
-                          maxLines: 3,
-                          style: const TextStyle(color: AppColors.textPrimary),
-                          decoration: InputDecoration(
-                            hintText: 'Введите текст…',
-                            hintStyle: TextStyle(
-                              color: AppColors.textMuted.withOpacity(0.6)),
-                            filled: true,
-                            fillColor: AppColors.surfaceLight,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text('Стиль',
-                            style: GoogleFonts.manrope(
-                                fontSize: 12, color: AppColors.textSecondary)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            _chip('Заголовок', _style == 'Unbounded', () {
-                              setState(() {
-                                _style = 'Unbounded';
-                                _fontSize = 28.0;
-                              });
-                            }),
-                            _chip('Субтитры', _style == 'Manrope', () {
-                              setState(() {
-                                _style = 'Manrope';
-                                _fontSize = 16.0;
-                              });
-                            }),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Text('Анимация',
-                            style: GoogleFonts.manrope(
-                                fontSize: 12, color: AppColors.textSecondary)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: AnimationType.values
-                              .map((t) => _chip(_animationLabel(t),
-                                  _animation == t,
-                                  () => setState(() => _animation = t)))
-                              .toList(),
-                        ),
-                        const SizedBox(height: 12),
-                        Text('Цвет',
-                            style: GoogleFonts.manrope(
-                                fontSize: 12, color: AppColors.textSecondary)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: _swatches.map((v) {
-                            final sel = _colorValue == v;
-                            return GestureDetector(
-                              onTap: () => setState(() => _colorValue = v),
-                              child: Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: Color(v),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: sel
-                                        ? AppColors.primary
-                                        : Colors.white24,
-                                    width: sel ? 3 : 1),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text('Размер шрифта',
-                                style: GoogleFonts.manrope(
-                                    fontSize: 12,
-                                    color: AppColors.textSecondary)),
-                            Text('${_fontSize.toInt()}',
-                                style: GoogleFonts.jetBrainsMono(
-                                    fontSize: 12, color: AppColors.primary)),
-                          ],
-                        ),
-                        SliderTheme(
-                          data: SliderThemeData(
-                            trackHeight: 3,
-                            thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 7),
-                            activeTrackColor: AppColors.primary,
-                            inactiveTrackColor: AppColors.surfaceLight,
-                            thumbColor: AppColors.primary,
-                          ),
-                          child: Slider(
-                            value: _fontSize,
-                            min: 12,
-                            max: 72,
-                            divisions: 60,
-                            onChanged: (v) => setState(() => _fontSize = v),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text('Выравнивание',
-                            style: GoogleFonts.manrope(
-                                fontSize: 12, color: AppColors.textSecondary)),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Expanded(
-                                child: _chip('Лево', _positionX == 0.25,
-                                    () => setState(() => _positionX = 0.25))),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: _chip('Центр', _positionX == 0.5,
-                                    () => setState(() => _positionX = 0.5))),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: _chip('Право', _positionX == 0.75,
-                                    () => setState(() => _positionX = 0.75))),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: Row(
                     children: [
+                      const Icon(
+                        Icons.drag_indicator,
+                        color: AppColors.primary,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: OutlinedButton(
-                          onPressed: widget.onClose,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.textMuted,
-                            side: BorderSide(
-                                color: AppColors.primary.withValues(alpha: 0.3)),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          widget.editIndex == null
+                              ? 'Новый текст'
+                              : 'Редактировать текст',
+                          style: GoogleFonts.unbounded(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
                           ),
-                          child: Text('Отмена',
-                              style: GoogleFonts.manrope(
-                                  fontWeight: FontWeight.w600)),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: ElevatedButton.icon(
-                          onPressed: _save,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                          ),
-                          icon: const Icon(Icons.check, size: 18),
-                          label: Text('Сохранить',
-                              style: GoogleFonts.manrope(
-                                  fontWeight: FontWeight.w600)),
+                      IconButton(
+                        icon: const Icon(
+                          Icons.close,
+                          size: 20,
+                          color: AppColors.textMuted,
                         ),
+                        onPressed: widget.onClose,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
                       ),
                     ],
                   ),
                 ),
-              ],
-            ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: _controller,
+                        maxLines: 3,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: 'Введите текст…',
+                          hintStyle: TextStyle(
+                            color: AppColors.textMuted.withOpacity(0.6),
+                          ),
+                          filled: true,
+                          fillColor: AppColors.surfaceLight,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Стиль',
+                        style: GoogleFonts.manrope(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          _chip('Заголовок', _style == 'Unbounded', () {
+                            setState(() {
+                              _style = 'Unbounded';
+                              _fontSize = 28.0;
+                            });
+                          }),
+                          _chip('Субтитры', _style == 'Manrope', () {
+                            setState(() {
+                              _style = 'Manrope';
+                              _fontSize = 16.0;
+                            });
+                          }),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Анимация',
+                        style: GoogleFonts.manrope(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: AnimationType.values
+                            .map(
+                              (t) => _chip(
+                                _animationLabel(t),
+                                _animation == t,
+                                () => setState(() => _animation = t),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Цвет',
+                        style: GoogleFonts.manrope(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: _swatches.map((v) {
+                          final sel = _colorValue == v;
+                          return GestureDetector(
+                            onTap: () => setState(() => _colorValue = v),
+                            child: Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: Color(v),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: sel
+                                      ? AppColors.primary
+                                      : Colors.white24,
+                                  width: sel ? 3 : 1,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Размер шрифта',
+                            style: GoogleFonts.manrope(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          Text(
+                            '${_fontSize.toInt()}',
+                            style: GoogleFonts.jetBrainsMono(
+                              fontSize: 12,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      SliderTheme(
+                        data: SliderThemeData(
+                          trackHeight: 3,
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 7,
+                          ),
+                          activeTrackColor: AppColors.primary,
+                          inactiveTrackColor: AppColors.surfaceLight,
+                          thumbColor: AppColors.primary,
+                        ),
+                        child: Slider(
+                          value: _fontSize,
+                          min: 12,
+                          max: 72,
+                          divisions: 60,
+                          onChanged: (v) =>
+                              setState(() => _fontSize = v),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Выравнивание',
+                        style: GoogleFonts.manrope(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _chip(
+                              'Лево',
+                              _positionX == 0.25,
+                              () => setState(() => _positionX = 0.25),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _chip(
+                              'Центр',
+                              _positionX == 0.5,
+                              () => setState(() => _positionX = 0.5),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _chip(
+                              'Право',
+                              _positionX == 0.75,
+                              () => setState(() => _positionX = 0.75),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: widget.onClose,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.textMuted,
+                          side: BorderSide(
+                            color: AppColors.primary.withValues(alpha: 0.3),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: Text(
+                          'Отмена',
+                          style: GoogleFonts.manrope(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: _save,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.check, size: 18),
+                        label: Text(
+                          'Сохранить',
+                          style: GoogleFonts.manrope(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -779,7 +930,8 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
           border: Border.all(
             color: selected
                 ? AppColors.primary
-                : AppColors.primary.withOpacity(0.3)),
+                : AppColors.primary.withOpacity(0.3),
+          ),
         ),
         child: Text(
           label,
