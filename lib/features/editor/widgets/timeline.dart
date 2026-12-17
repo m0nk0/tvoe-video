@@ -522,111 +522,123 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                   ),
                 ),
 
-                            // ✅ Крупный всплывающий ползунок зума (пункт 3 фидбека) — ИСПРАВЛЕНО: без overflow + кнопка закрытия
-              if (_zoomOverlayOpen)
-                Positioned.fill(
-                  child: GestureDetector(
-                    onTap: () => setState(() => _zoomOverlayOpen = false),
-                    child: Container(
-                      color: Colors.black.withOpacity(0.55),
-                      child: Center(
-                        child: GestureDetector(
-                          onTap: () {}, // тап внутри НЕ закрывает
-                          child: Container(
-                            width: MediaQuery.of(context).size.width * 0.85,
-                            padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
-                            decoration: BoxDecoration(
-                              color: AppColors.surface,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                  color: AppColors.primary.withValues(alpha: 0.4)),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Icon(Icons.zoom_in,
-                                        color: AppColors.primary, size: 20),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        'Масштаб таймлайна',
-                                        style: GoogleFonts.unbounded(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.textPrimary),
-                                      ),
-                                    ),
-                                    Text(
-                                      '×${widget.zoom.toStringAsFixed(2)}',
-                                      style: GoogleFonts.jetBrainsMono(
-                                          fontSize: 13,
-                                          color: AppColors.primary),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    // ✅ Кнопка закрытия
-                                    GestureDetector(
-                                      onTap: () => setState(() => _zoomOverlayOpen = false),
-                                      child: Container(
-                                        width: 28,
-                                        height: 28,
-                                        decoration: BoxDecoration(
-                                          color: AppColors.surfaceLight,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(Icons.close,
-                                            size: 16, color: AppColors.textMuted),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 16),
-                                SliderTheme(
-                                  data: SliderThemeData(
-                                    trackHeight: 6,
-                                    thumbShape: const RoundSliderThumbShape(
-                                        enabledThumbRadius: 10),
-                                    activeTrackColor: AppColors.primary,
-                                    inactiveTrackColor: AppColors.surfaceLight,
-                                    thumbColor: AppColors.primary,
-                                    overlayColor: AppColors.primary
-                                        .withValues(alpha: 0.2),
-                                  ),
-                                  child: Slider(
-                                    value: widget.zoom,
-                                    min: 0.5,
-                                    max: 2.5,
-                                    divisions: 40,
-                                    onChanged: widget.onZoomChanged,
-                                  ),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 4),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text('0.5× • обзор',
-                                          style: GoogleFonts.manrope(
-                                              fontSize: 10,
-                                              color: AppColors.textMuted)),
-                                      Text('2.5× • детально',
-                                          style: GoogleFonts.manrope(
-                                              fontSize: 10,
-                                              color: AppColors.textMuted)),
-                                    ],
-                                  ),
-                                ),
-                              ],
+               // ✅ Крупный всплывающий ползунок зума — ИСПРАВЛЕНО: без overflow + кнопка закрытия
+if (_zoomOverlayOpen)
+  Positioned.fill(
+    child: GestureDetector(
+      onTap: () => setState(() => _zoomOverlayOpen = false),
+      child: Container(
+        color: Colors.black.withOpacity(0.55),
+        child: Center(
+          child: GestureDetector(
+            onTap: () {}, // тап внутри НЕ закрывает
+            child: SafeArea( // ✅ Добавлена безопасная зона
+              child: SingleChildScrollView( // ✅ Прокрутка на случай переполнения
+                child: Container(
+                  width: MediaQuery.of(context).size.width * 0.85,
+                  margin: const EdgeInsets.all(16), // ✅ Отступ от краев
+                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                        color: AppColors.primary.withValues(alpha: 0.4)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.4),
+                        blurRadius: 20,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min, // ✅ Занимаем минимум места
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.zoom_in,
+                              color: AppColors.primary, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Масштаб таймлайна',
+                              style: GoogleFonts.unbounded(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary),
                             ),
                           ),
+                          Text(
+                            '×${widget.zoom.toStringAsFixed(2)}',
+                            style: GoogleFonts.jetBrainsMono(
+                                fontSize: 13, color: AppColors.primary),
+                          ),
+                          const SizedBox(width: 8),
+                          // ✅ Кнопка закрытия
+                          GestureDetector(
+                            onTap: () =>
+                                setState(() => _zoomOverlayOpen = false),
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceLight,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(Icons.close,
+                                  size: 16, color: AppColors.textMuted),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      SliderTheme(
+                        data: SliderThemeData(
+                          trackHeight: 6,
+                          thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 10),
+                          activeTrackColor: AppColors.primary,
+                          inactiveTrackColor: AppColors.surfaceLight,
+                          thumbColor: AppColors.primary,
+                          overlayColor:
+                              AppColors.primary.withValues(alpha: 0.2),
+                        ),
+                        child: Slider(
+                          value: widget.zoom,
+                          min: 0.5,
+                          max: 2.5,
+                          divisions: 40,
+                          onChanged: widget.onZoomChanged,
                         ),
                       ),
-                    ),
+                      Padding(
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 4),
+                        child: Row(
+                          mainAxisAlignment:
+                              MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('0.5× • обзор',
+                                style: GoogleFonts.manrope(
+                                    fontSize: 10,
+                                    color: AppColors.textMuted)),
+                            Text('2.5× • детально',
+                                style: GoogleFonts.manrope(
+                                    fontSize: 10,
+                                    color: AppColors.textMuted)),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
             ],
           ),
         ),
