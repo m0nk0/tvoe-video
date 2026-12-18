@@ -25,12 +25,20 @@ import 'data/services/media_storage_service.dart';
 import 'data/services/bundled_music_service.dart';
 
 const _brandBackground = Color(0xFF080833);
-const _brandMint = Color(0xFF39E2B2);
+
+const _demoVersion = 2;
+const _demoName = 'Демо: 3 Стиля';
+const _demoVersionKey = 'demoShowcaseVersion';
+const _demoIdKey = 'demoProjectId';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const BootstrapApp());
 }
+
+// ==========================================
+// Начальный запуск
+// ==========================================
 
 class BootstrapApp extends StatefulWidget {
   const BootstrapApp({super.key});
@@ -68,39 +76,42 @@ class _BootstrapAppState extends State<BootstrapApp> {
   Widget build(BuildContext context) {
     final services = _services;
 
-    Widget home;
-
-    if (_error != null) {
-      home = _StartupError(error: _error!);
-    } else if (services == null) {
-      home = const _StartupLoading();
-    } else {
-      home = ProviderScope(
-        overrides: [
-          projectRepositoryProvider.overrideWithValue(
-            services.projectRepository,
-          ),
-          mediaStorageProvider.overrideWithValue(
-            services.mediaStorage,
-          ),
-        ],
-        child: const MyApp(),
+    if (services == null) {
+      return MaterialApp(
+        title: 'Твой Клип',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.darkTheme.copyWith(
+          scaffoldBackgroundColor: _brandBackground,
+        ),
+        home: _error != null
+            ? _StartupError(error: _error!)
+            : const _StartupLoading(),
       );
     }
 
-    return MaterialApp(
-      title: 'Твой Клип',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme.copyWith(
-        scaffoldBackgroundColor: _brandBackground,
+    return ProviderScope(
+      overrides: [
+        projectRepositoryProvider.overrideWithValue(
+          services.projectRepository,
+        ),
+        mediaStorageProvider.overrideWithValue(
+          services.mediaStorage,
+        ),
+      ],
+      child: MaterialApp(
+        title: 'Твой Клип',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.darkTheme.copyWith(
+          scaffoldBackgroundColor: _brandBackground,
+        ),
+        home: MyApp(services: services),
       ),
-      home: home,
     );
   }
 }
 
 // ==========================================
-// Минимальный экран загрузки без анимации
+// Экран ожидания начальной инициализации
 // ==========================================
 
 class _StartupLoading extends StatelessWidget {
@@ -123,11 +134,19 @@ class AppServices {
   const AppServices({
     required this.projectRepository,
     required this.mediaStorage,
+    required this.preferences,
+    required this.onboardingSeen,
   });
 
   final ProjectRepository projectRepository;
   final MediaStorageService mediaStorage;
+  final SharedPreferences preferences;
+  final bool onboardingSeen;
 }
+
+// ==========================================
+// Критическая инициализация
+// ==========================================
 
 Future<AppServices> _initializeApp() async {
   await Hive.initFlutter();
@@ -147,47 +166,119 @@ Future<AppServices> _initializeApp() async {
   Hive.registerAdapter(LiveMotionAdapter());
   Hive.registerAdapter(KeyframeAdapter());
 
-  final prefs = await SharedPreferences.getInstance();
-  final isFirstLaunch = prefs.getBool('isFirstLaunch') ?? true;
-
-  if (isFirstLaunch) {
-    print('🚀 Первый запуск! Создаем демо-проект...');
-
-    try {
-      await _createDemoProject();
-      await prefs.setBool('isFirstLaunch', false);
-      print('✅ Демо-проект успешно создан!');
-    } catch (e) {
-      print('⚠️ Ошибка создания демо-проекта (не критично): $e');
-    }
-  }
-
   final projectRepo = ProjectRepository();
   await projectRepo.init();
 
   final mediaStorage = MediaStorageService();
   await mediaStorage.init();
 
-  final bundledMusic = BundledMusicService(mediaStorage);
-  await bundledMusic.initialize();
+  final prefs = await SharedPreferences.getInstance();
+  final onboardingSeen = prefs.getBool('onboardingSeen') ?? false;
+
+  debugPrint('Основные сервисы приложения готовы.');
 
   return AppServices(
     projectRepository: projectRepo,
     mediaStorage: mediaStorage,
+    preferences: prefs,
+    onboardingSeen: onboardingSeen,
   );
 }
 
 // ==========================================
-// Создание демо-проекта: Тематический Showcase
+// Основное приложение
 // ==========================================
 
-Future<void> _createDemoProject() async {
-  final mediaStorage = MediaStorageService();
-  await mediaStorage.init();
+class MyApp extends ConsumerStatefulWidget {
+  const MyApp({
+    required this.services,
+    super.key,
+  });
 
-  final projectRepo = ProjectRepository();
-  await projectRepo.init();
+  final AppServices services;
 
+  @override
+  ConsumerState<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends ConsumerState<MyApp> {
+  @override
+  void initState() {
+    super.initState();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _runBackgroundTasks();
+    });
+  }
+
+  Future<void> _runBackgroundTasks() async {
+    final services = widget.services;
+    final prefs = services.preferences;
+
+    // 1. Устанавливаем встроенную музыку.
+    final bundledMusic = BundledMusicService(services.mediaStorage);
+
+    try {
+      debugPrint('Фоновая установка встроенной музыки...');
+      await bundledMusic.initialize();
+      debugPrint('Встроенная музыка готова.');
+    } catch (e, stackTrace) {
+      debugPrint('Ошибка установки встроенной музыки: $e');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+
+    if (!mounted) return;
+
+    // 2. Проверяем, требуется ли создание или обновление демо.
+    final isFirstLaunch = prefs.getBool('isFirstLaunch') ?? true;
+    final savedDemoVersion = prefs.getInt(_demoVersionKey) ?? 0;
+
+    if (savedDemoVersion < _demoVersion || isFirstLaunch) {
+      try {
+        debugPrint('Фоновое создание демопроекта...');
+
+        await _createDemoProject(
+          services.projectRepository,
+          services.mediaStorage,
+          bundledMusic,
+          prefs,
+        );
+
+        await prefs.setInt(_demoVersionKey, _demoVersion);
+        await prefs.setBool('isFirstLaunch', false);
+
+        // Обновляем список проектов в Riverpod.
+        if (mounted) {
+          ref.read(projectsProvider.notifier).refresh();
+        }
+
+        debugPrint('Демопроект успешно обновлён.');
+      } catch (e, stackTrace) {
+        debugPrint('Ошибка создания демо-проекта: $e');
+        debugPrintStack(stackTrace: stackTrace);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _OnboardingGate(
+      initialSeen: widget.services.onboardingSeen,
+    );
+  }
+}
+
+// ==========================================
+// Демо: шесть вертикальных сцен Story 9:16
+// ==========================================
+
+Future<void> _createDemoProject(
+  ProjectRepository projectRepo,
+  MediaStorageService mediaStorage,
+  BundledMusicService bundledMusic,
+  SharedPreferences prefs,
+) async {
   final demoImageNames = [
     'demo_1.jpg',
     'demo_2.jpg',
@@ -197,124 +288,193 @@ Future<void> _createDemoProject() async {
     'demo_6.jpg',
   ];
 
+  final durations = [
+    3000,
+    3000,
+    2500,
+    2500,
+    2800,
+    2800,
+  ];
+
+  final transitions = [
+    TransitionType.none,
+    TransitionType.fade,
+    TransitionType.whipPan,
+    TransitionType.glitch,
+    TransitionType.crossZoom,
+    TransitionType.circleReveal,
+  ];
+
+  final filters = [
+    FilterType.film,
+    FilterType.warm,
+    FilterType.vintage,
+    FilterType.sepia,
+    FilterType.vivid,
+    FilterType.cool,
+  ];
+
+  final filterIntensities = [
+    0.85,
+    0.75,
+    0.80,
+    0.70,
+    0.90,
+    0.80,
+  ];
+
+  final motions = [
+    LiveMotion.zoomIn,
+    LiveMotion.zoomOut,
+    LiveMotion.panRight,
+    LiveMotion.panLeft,
+    LiveMotion.breathe,
+    LiveMotion.zoomIn,
+  ];
+
+  final entrances = [
+    EntranceAnimation.fadeIn,
+    EntranceAnimation.slideFromBottom,
+    EntranceAnimation.none,
+    EntranceAnimation.fadeIn,
+    EntranceAnimation.zoomIn,
+    EntranceAnimation.slideFromTop,
+  ];
+
+  final overlays = [
+    OverlayType.film,
+    OverlayType.lightleak,
+    OverlayType.vhs,
+    OverlayType.film,
+    OverlayType.cyber,
+    OverlayType.bokeh,
+  ];
+
+  final overlayIntensities = [
+    0.55,
+    0.65,
+    0.70,
+    0.45,
+    0.65,
+    0.60,
+  ];
+
+  final titles = [
+    'КИНО',
+    'ТЁПЛЫЙ СВЕТ',
+    'RETRO',
+    'VHS ЭФФЕКТ',
+    'CYBER',
+    'НОВЫЙ СТИЛЬ',
+  ];
+
+  final subtitles = [
+    'Мягкий цвет и движение',
+    'Световые блики',
+    'Винтажная палитра',
+    'Шум и глитч',
+    'Неон и динамика',
+    'Смелая обработка',
+  ];
+
   final photoLayers = <PhotoLayer>[];
+  final texts = <TextLayer>[];
 
-  // ПАРА 1: Кинематографичный стиль
-  for (int i = 0; i < 2; i++) {
+  final tempDir = await getTemporaryDirectory();
+
+  int timelinePosition = 0;
+
+  for (int i = 0; i < demoImageNames.length; i++) {
     final assetName = 'assets/demo/${demoImageNames[i]}';
+
+    File? tempFile;
 
     try {
       final byteData = await rootBundle.load(assetName);
-      final bytes = byteData.buffer.asUint8List();
 
-      final tempDir = await getTemporaryDirectory();
-      final tempFile = File('${tempDir.path}/demo_temp_$i.jpg');
-      await tempFile.writeAsBytes(bytes);
+      final bytes = byteData.buffer.asUint8List(
+        byteData.offsetInBytes,
+        byteData.lengthInBytes,
+      );
+
+      tempFile = File('${tempDir.path}/demo_temp_$i.jpg');
+
+      await tempFile.writeAsBytes(bytes, flush: true);
 
       final localPath = await mediaStorage.importPhoto(tempFile.path);
+
       if (localPath == null) continue;
+
+      final duration = durations[i];
 
       photoLayers.add(
         PhotoLayer(
           imagePath: localPath,
-          durationMilliseconds: 3000,
-          transition: i == 0
-              ? TransitionType.none
-              : TransitionType.fade,
-          filter: FilterType.film,
-          filterIntensity: 0.85,
-          liveMotion: LiveMotion.zoomIn,
-          entranceAnimation: EntranceAnimation.fadeIn,
-          entranceDurationMs: 700,
-          overlayType: OverlayType.cinema,
-          overlayIntensity: 0.6,
+          durationMilliseconds: duration,
+          transition: transitions[i],
+          transitionDurationMs: 650,
+          filter: filters[i],
+          filterIntensity: filterIntensities[i],
+          fitMode: FitMode.cover,
+          scale: 1.0,
+          offsetX: 0.0,
+          offsetY: 0.0,
+          liveMotion: motions[i],
+          entranceAnimation: entrances[i],
+          entranceDurationMs: 600,
+          overlayType: overlays[i],
+          overlayIntensity: overlayIntensities[i],
         ),
       );
 
-      if (tempFile.existsSync()) tempFile.deleteSync();
+      texts.add(
+        TextLayer(
+          text: titles[i],
+          fontFamily: 'Unbounded',
+          fontSize: 28,
+          startTimeMilliseconds: timelinePosition,
+          endTimeMilliseconds: timelinePosition + duration,
+          animation: AnimationType.fadeIn,
+          positionX: 0.5,
+          positionY: 0.17,
+        ),
+      );
+
+      texts.add(
+        TextLayer(
+          text: subtitles[i],
+          fontFamily: 'Manrope',
+          fontSize: 15,
+          startTimeMilliseconds: timelinePosition + 350,
+          endTimeMilliseconds: timelinePosition + duration,
+          animation: AnimationType.slideUp,
+          positionX: 0.5,
+          positionY: 0.50,
+        ),
+      );
+
+      timelinePosition += duration;
+
+      debugPrint('Демо: добавлена сцена ${i + 1}');
     } catch (e) {
-      print('⚠️ Ошибка демо-фото $assetName: $e');
+      debugPrint('Ошибка демо-фото $assetName: $e');
+    } finally {
+      if (tempFile != null && await tempFile.exists()) {
+        await tempFile.delete();
+      }
     }
   }
 
-  // ПАРА 2: Ретро/VHS стиль
-  for (int i = 2; i < 4; i++) {
-    final assetName = 'assets/demo/${demoImageNames[i]}';
-
-    try {
-      final byteData = await rootBundle.load(assetName);
-      final bytes = byteData.buffer.asUint8List();
-
-      final tempDir = await getTemporaryDirectory();
-      final tempFile = File('${tempDir.path}/demo_temp_$i.jpg');
-      await tempFile.writeAsBytes(bytes);
-
-      final localPath = await mediaStorage.importPhoto(tempFile.path);
-      if (localPath == null) continue;
-
-      photoLayers.add(
-        PhotoLayer(
-          imagePath: localPath,
-          durationMilliseconds: 2500,
-          transition: i == 2
-              ? TransitionType.whipPan
-              : TransitionType.glitch,
-          filter: FilterType.vintage,
-          filterIntensity: 0.7,
-          liveMotion: LiveMotion.panRight,
-          overlayType: OverlayType.vhs,
-          overlayIntensity: 0.8,
-        ),
-      );
-
-      if (tempFile.existsSync()) tempFile.deleteSync();
-    } catch (e) {
-      print('⚠️ Ошибка демо-фото $assetName: $e');
-    }
-  }
-
-  // ПАРА 3: Современный/Кибер стиль
-  for (int i = 4; i < 6; i++) {
-    final assetName = 'assets/demo/${demoImageNames[i]}';
-
-    try {
-      final byteData = await rootBundle.load(assetName);
-      final bytes = byteData.buffer.asUint8List();
-
-      final tempDir = await getTemporaryDirectory();
-      final tempFile = File('${tempDir.path}/demo_temp_$i.jpg');
-      await tempFile.writeAsBytes(bytes);
-
-      final localPath = await mediaStorage.importPhoto(tempFile.path);
-      if (localPath == null) continue;
-
-      photoLayers.add(
-        PhotoLayer(
-          imagePath: localPath,
-          durationMilliseconds: 2800,
-          transition: i == 4
-              ? TransitionType.crossZoom
-              : TransitionType.circleReveal,
-          filter: FilterType.vivid,
-          filterIntensity: 0.9,
-          liveMotion: LiveMotion.breathe,
-          overlayType: OverlayType.cyber,
-          overlayIntensity: 0.7,
-        ),
-      );
-
-      if (tempFile.existsSync()) tempFile.deleteSync();
-    } catch (e) {
-      print('⚠️ Ошибка демо-фото $assetName: $e');
-    }
+  if (photoLayers.isEmpty) {
+    throw StateError('Не удалось загрузить ни одной фотографии демо.');
   }
 
   // Музыка
-  final bundledMusic = BundledMusicService(mediaStorage);
-  await bundledMusic.initialize();
+  final musicFiles = await mediaStorage.listMusic();
 
   final musicFile = bundledMusic.pickForStyle('family') ??
-      (await mediaStorage.listMusic()).firstOrNull;
+      (musicFiles.isNotEmpty ? musicFiles.first : null);
 
   AudioTrack? audioTrack;
 
@@ -326,76 +486,27 @@ Future<void> _createDemoProject() async {
     );
   }
 
-  // Текстовые пояснения
-  final texts = [
-    TextLayer(
-      text: 'КИНЕМАТОГРАФИЧНЫЙ',
-      startTimeMilliseconds: 0,
-      endTimeMilliseconds: 3000,
-      animation: AnimationType.fadeIn,
-      fontSize: 32,
-      positionX: 0.5,
-      positionY: 0.15,
-    ),
-    TextLayer(
-      text: 'Film + Cinema Overlay',
-      startTimeMilliseconds: 1000,
-      endTimeMilliseconds: 3000,
-      animation: AnimationType.slideUp,
-      fontSize: 18,
-      positionX: 0.5,
-      positionY: 0.22,
-    ),
-    TextLayer(
-      text: 'РЕТРО / VHS',
-      startTimeMilliseconds: 6000,
-      endTimeMilliseconds: 9000,
-      animation: AnimationType.typewriter,
-      fontSize: 32,
-      positionX: 0.5,
-      positionY: 0.15,
-    ),
-    TextLayer(
-      text: 'WhipPan + Glitch Transitions',
-      startTimeMilliseconds: 7000,
-      endTimeMilliseconds: 9000,
-      animation: AnimationType.slideUp,
-      fontSize: 18,
-      positionX: 0.5,
-      positionY: 0.22,
-    ),
-    TextLayer(
-      text: 'КИБЕР / СОВРЕМЕННЫЙ',
-      startTimeMilliseconds: 11000,
-      endTimeMilliseconds: 14000,
-      animation: AnimationType.fadeIn,
-      fontSize: 32,
-      positionX: 0.5,
-      positionY: 0.15,
-    ),
-    TextLayer(
-      text: 'CrossZoom + Cyber Overlay',
-      startTimeMilliseconds: 12000,
-      endTimeMilliseconds: 14000,
-      animation: AnimationType.slideDown,
-      fontSize: 18,
-      positionX: 0.5,
-      positionY: 0.22,
-    ),
-    TextLayer(
-      text: 'Попробуй создать свой стиль!',
-      startTimeMilliseconds: 15000,
-      endTimeMilliseconds: 17500,
-      animation: AnimationType.fadeIn,
-      fontSize: 24,
-      positionX: 0.5,
-      positionY: 0.5,
-    ),
-  ];
+  // Ищем старое демо для обновления на месте.
+  VideoProject? oldDemo;
+
+  final savedDemoId = prefs.getString(_demoIdKey);
+
+  if (savedDemoId != null) {
+    oldDemo = projectRepo.getProject(savedDemoId);
+  }
+
+  if (oldDemo == null) {
+    for (final project in projectRepo.getAllProjects()) {
+      if (project.name == _demoName) {
+        oldDemo = project;
+        break;
+      }
+    }
+  }
 
   final demoProject = VideoProject(
-    id: const Uuid().v4(),
-    name: 'Демо: 3 Стиля',
+    id: oldDemo?.id ?? const Uuid().v4(),
+    name: _demoName,
     photos: photoLayers,
     texts: texts,
     audioTrack: audioTrack,
@@ -406,74 +517,46 @@ Future<void> _createDemoProject() async {
   );
 
   await projectRepo.saveProject(demoProject);
+  await prefs.setString(_demoIdKey, demoProject.id);
+
+  debugPrint(
+    'Демо готово: ${photoLayers.length} сцен, '
+    'формат Story 9:16, ${timelinePosition} мс.',
+  );
 }
 
 // ==========================================
-// Основное приложение
+// Onboarding
 // ==========================================
-
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const _OnboardingGate();
-  }
-}
 
 class _OnboardingGate extends StatefulWidget {
-  const _OnboardingGate();
+  const _OnboardingGate({
+    required this.initialSeen,
+  });
+
+  final bool initialSeen;
 
   @override
   State<_OnboardingGate> createState() => _OnboardingGateState();
 }
 
 class _OnboardingGateState extends State<_OnboardingGate> {
-  Future<bool>? _seen;
-
-  @override
-  void initState() {
-    super.initState();
-    _seen = _load();
-  }
-
-  Future<bool> _load() async {
-    final p = await SharedPreferences.getInstance();
-    return p.getBool('onboardingSeen') ?? false;
-  }
+  late bool _seen = widget.initialSeen;
 
   Future<void> _markSeen() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setBool('onboardingSeen', true);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('onboardingSeen', true);
 
     if (mounted) {
-      setState(() {
-        _seen = Future.value(true);
-      });
+      setState(() => _seen = true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<bool>(
-      future: _seen,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return const Scaffold(
-            backgroundColor: _brandBackground,
-            body: Center(
-              child: CircularProgressIndicator(
-                color: _brandMint,
-              ),
-            ),
-          );
-        }
-
-        return (snap.data ?? false)
-            ? const HomeScreen()
-            : OnboardingScreen(onDone: _markSeen);
-      },
-    );
+    return _seen
+        ? const HomeScreen()
+        : OnboardingScreen(onDone: _markSeen);
   }
 }
 
