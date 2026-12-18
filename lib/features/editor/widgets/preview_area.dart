@@ -28,10 +28,10 @@ import 'transitions_render.dart';
 class EditorPreviewArea extends ConsumerStatefulWidget {
   final bool scaleTextToExport;
 
-  const EditorPreviewArea({
-    super.key,
-    this.scaleTextToExport = false,
-  });
+const EditorPreviewArea({
+  super.key,
+  this.scaleTextToExport = true,
+});
 
   @override
   ConsumerState<EditorPreviewArea> createState() =>
