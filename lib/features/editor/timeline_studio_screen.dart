@@ -28,7 +28,7 @@ import 'text_tools.dart' hide frameStartMs;
 import 'widgets/preview_area.dart';
 
 // ==========================================
-// Timeline Studio v4.8
+// Timeline Studio v4.9
 // ==========================================
 class TimelineStudioScreen extends ConsumerStatefulWidget {
   const TimelineStudioScreen({super.key});
@@ -292,6 +292,26 @@ class _TimelineStudioScreenState extends ConsumerState<TimelineStudioScreen> {
     final scrollOffset = _scroll.hasClients ? _scroll.offset : 0.0;
     final textMode = selectedText != null && selectedText < texts.length;
 
+    // Учитываем боковые отступы и две стрелки навигации
+// внутри EditorPreviewArea (по 48 px каждая).
+// Высота теперь соответствует фактической ширине кадра.
+final screenWidth = MediaQuery.sizeOf(context).width;
+final previewWidth = math.max(1.0, screenWidth - 112);
+final previewAspectRatio =
+    project.format.aspectRatio.toDouble().clamp(0.1, 10.0);
+final previewHeight = previewWidth / previewAspectRatio + 16;
+
+    // Дорожки больше не масштабируются под свободную высоту экрана.
+    // Их размеры остаются постоянными.
+    const double vH = _videoH;
+    const double aH = _audioH;
+    const double tH = _textH;
+    const double tracksH = _baseTracksH;
+
+    // Над дорожками оставляем место для ручки плейхеда.
+    const double tracksTopPadding = 8;
+    final double timelineAreaHeight = tracksH + tracksTopPadding;
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -346,551 +366,553 @@ class _TimelineStudioScreenState extends ConsumerState<TimelineStudioScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Container(
-            color: AppColors.surface,
-            padding: EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: isLandscape ? 4 : 6,
+      body: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Верхняя панель добавления элементов.
+            Container(
+              color: AppColors.surface,
+              padding: EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: isLandscape ? 4 : 6,
+              ),
+              child: Row(
+                children: [
+                  _AddChip(
+                    icon: Icons.add_photo_alternate_outlined,
+                    label: 'Фото',
+                    onTap: () {
+                      ref
+                          .read(currentProjectProvider.notifier)
+                          .addPhotosFromGallery();
+                    },
+                  ),
+                  _AddChip(
+                    icon: Icons.text_fields,
+                    label: 'Текст',
+                    onTap: () => showTextManagerSheet(context, ref),
+                  ),
+                  _AddChip(
+                    icon: Icons.music_note,
+                    label: 'Музыка',
+                    onTap: () => showMusicSourcePicker(context, ref),
+                  ),
+                  _AddChip(
+                    icon: Icons.crop_free,
+                    label: 'Формат',
+                    onTap: () => showFormatSheet(context, ref),
+                  ),
+                ],
+              ),
             ),
-            child: Row(
-              children: [
-                _AddChip(
-                  icon: Icons.add_photo_alternate_outlined,
-                  label: 'Фото',
-                  onTap: () {
-                    ref
-                        .read(currentProjectProvider.notifier)
-                        .addPhotosFromGallery();
-                  },
-                ),
-                _AddChip(
-                  icon: Icons.text_fields,
-                  label: 'Текст',
-                  onTap: () => showTextManagerSheet(context, ref),
-                ),
-                _AddChip(
-                  icon: Icons.music_note,
-                  label: 'Музыка',
-                  onTap: () => showMusicSourcePicker(context, ref),
-                ),
-                _AddChip(
-                  icon: Icons.crop_free,
-                  label: 'Формат',
-                  onTap: () => showFormatSheet(context, ref),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(
-                    child: CircularProgressIndicator(
-                      color: AppColors.primary,
-                    ),
-                  )
-                : LayoutBuilder(
-                    builder: (context, constraints) {
-                      final bool showPreview = !isLandscape;
-                      final double previewH = showPreview
-                          ? math.min(constraints.maxHeight * 0.45, 300.0)
-                          : 0.0;
-                      final double tracksAreaH =
-                          constraints.maxHeight - previewH;
-                      final double scale = (((tracksAreaH - 2) /
-                              (_baseTracksH - 2))
-                          .clamp(0.30, 1.0))
-                          .toDouble();
-                      final double vH = _videoH * scale;
-                      final double aH = _audioH * scale;
-                      final double tH = _textH * scale;
-                      final double tracksH = vH + aH + tH + 2;
-                      final double topOffset = showPreview
-                          ? (constraints.maxHeight - tracksH)
-                              .clamp(0.0, constraints.maxHeight)
-                              .toDouble()
-                          : ((constraints.maxHeight - tracksH) / 2)
-                              .clamp(0.0, constraints.maxHeight)
-                              .toDouble();
 
-                      return Stack(
-                        children: [
-                          if (showPreview)
-                            Positioned(
-                              top: 0,
-                              left: 8,
-                              right: 8,
-                              height: math.max(0.0, topOffset - 20),
-                              child: EditorPreviewArea(
-                                scaleTextToExport: true,
-                              ),
-                            ),
-                          Positioned(
-                            top: topOffset - 12,
-                            left: 8,
-                            right: 8,
-                            height: tracksH + 24,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF16181A),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color:
-                                      AppColors.primary.withValues(alpha: 0.15),
-                                ),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            top: topOffset,
-                            left: 0,
-                            right: 0,
-                            height: tracksH,
-                            child: SingleChildScrollView(
-                              controller: _scroll,
-                              scrollDirection: Axis.horizontal,
-                              child: SizedBox(
-                                width: contentWidth,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _buildVideoTrack(photos, starts, vH),
-                                    Container(
-                                      height: 1,
-                                      color: AppColors.divider,
-                                    ),
-                                    _buildAudioTrack(
-                                      totalVideo,
-                                      audioVisibleMs,
-                                      aH,
-                                    ),
-                                    Container(
-                                      height: 1,
-                                      color: AppColors.divider,
-                                    ),
-                                    _buildTextTrack(texts, tH),
-                                  ],
-                                ),
+            if (_loading)
+              const SizedBox(
+                height: 240,
+                child: Center(
+                  child: CircularProgressIndicator(
+                    color: AppColors.primary,
+                  ),
+                ),
+              )
+            else
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // В портретной ориентации показываем превью над дорожками.
+                  // В альбомной оставляем прежнее поведение без превью.
+                  if (!isLandscape)
+                    SizedBox(
+                      height: previewHeight,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: EditorPreviewArea(
+                          scaleTextToExport: true,
+                        ),
+                      ),
+                    ),
+
+                  // Таймлайн занимает собственную высоту и больше
+                  // не сжимается в зависимости от свободного места.
+                  SizedBox(
+                    height: timelineAreaHeight,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          top: tracksTopPadding - 12,
+                          left: 8,
+                          right: 8,
+                          height: tracksH + 24,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF16181A),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: AppColors.primary.withValues(alpha: 0.15),
                               ),
                             ),
                           ),
-                          Positioned(
-                            top: topOffset,
-                            left: 0,
-                            right: 0,
-                            height: tracksH,
-                            child: ValueListenableBuilder<double>(
-                              valueListenable: _playheadVN,
-                              builder: (context, ph, _) {
-                                final x =
-                                    _padLeft + ph * _pxPerMs - scrollOffset;
-                                return IgnorePointer(
-                                  child: CustomPaint(
-                                    painter: _PlayheadPainter(
-                                      x: x,
-                                      color: AppColors.primary,
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                          ValueListenableBuilder<double>(
-                            valueListenable: _playheadVN,
-                            builder: (context, ph, _) {
-                              final x =
-                                  _padLeft + ph * _pxPerMs - scrollOffset;
-                              return Positioned(
-                                top: topOffset - 28,
-                                left: x - 18,
-                                child: _PlayheadHandle(
-                                  onDrag: (dx) {
-                                    final next = (ph + dx / _pxPerMs)
-                                        .clamp(0.0, totalMs)
-                                        .toDouble();
-                                    final now =
-                                        DateTime.now().millisecondsSinceEpoch;
-                                    if (now - _lastPlayheadVNUpdate >= 16) {
-                                      _lastPlayheadVNUpdate = now;
-                                      _playheadVN.value = next;
-                                    }
-                                  },
-                                  onDragEnd: () {
-                                    ref
-                                        .read(playheadMsProvider.notifier)
-                                        .state = _playheadVN.value;
-                                    _lastPlayheadVNUpdate = 0;
-                                  },
-                                ),
-                              );
-                            },
-                          ),
-                          Positioned(
-                            top: topOffset,
-                            left: 0,
-                            height: tracksH,
-                            child: Container(
-                              width: _padLeft,
-                              color:
-                                  const Color(0xFF16181A).withOpacity(0.85),
+                        ),
+                        Positioned(
+                          top: tracksTopPadding,
+                          left: 0,
+                          right: 0,
+                          height: tracksH,
+                          child: SingleChildScrollView(
+                            controller: _scroll,
+                            scrollDirection: Axis.horizontal,
+                            child: SizedBox(
+                              width: contentWidth,
                               child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  SizedBox(
-                                    height: vH,
-                                    child: const Center(
-                                      child: Icon(
-                                        Icons.videocam_outlined,
-                                        size: 16,
-                                        color: AppColors.textMuted,
-                                      ),
-                                    ),
+                                  _buildVideoTrack(photos, starts, vH),
+                                  Container(
+                                    height: 1,
+                                    color: AppColors.divider,
                                   ),
-                                  SizedBox(
-                                    height: aH,
-                                    child: const Center(
-                                      child: Icon(
-                                        Icons.music_note,
-                                        size: 16,
-                                        color: AppColors.textMuted,
-                                      ),
-                                    ),
+                                  _buildAudioTrack(
+                                    totalVideo,
+                                    audioVisibleMs,
+                                    aH,
                                   ),
-                                  SizedBox(
-                                    height: tH,
-                                    child: const Center(
-                                      child: Icon(
-                                        Icons.text_fields,
-                                        size: 16,
-                                        color: AppColors.textMuted,
-                                      ),
-                                    ),
+                                  Container(
+                                    height: 1,
+                                    color: AppColors.divider,
                                   ),
+                                  _buildTextTrack(texts, tH),
                                 ],
                               ),
                             ),
                           ),
-                        ],
-                      );
-                    },
-                  ),
-          ),
-          if (textMode || photos.isNotEmpty)
-            Container(
-              color: AppColors.surface,
-              height: isLandscape ? 40 : 46,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                children: textMode
-                    ? [
-                        _CtxChip(
-                          icon: Icons.edit_outlined,
-                          label: 'Редактор',
-                          onTap: () => showTextManagerSheet(context, ref),
                         ),
-                        _CtxChip(
-                          icon: Icons.content_copy,
-                          label: 'Дубль',
-                          onTap: () {
-                            ref
-                                .read(currentProjectProvider.notifier)
-                                .duplicateText(selectedText!);
-                            HapticFeedback.lightImpact();
-                          },
-                        ),
-                        _CtxChip(
-                          icon: Icons.delete_outline,
-                          label: 'Удалить',
-                          danger: true,
-                          onTap: () {
-                            ref
-                                .read(currentProjectProvider.notifier)
-                                .removeText(selectedText!);
-                            ref
-                                .read(selectedTextIndexProvider.notifier)
-                                .state = null;
-                            HapticFeedback.lightImpact();
-                          },
-                        ),
-                      ]
-                    : [
-                        _CtxChip(
-                          icon: Icons.diamond_outlined,
-                          label: '◆ Кейфрейм',
-                          onTap: _addKeyframeAtPlayhead,
-                        ),
-                        if (ref.watch(selectedKeyframeProvider) != null)
-                          _CtxChip(
-                            icon: Icons.diamond_outlined,
-                            label: 'Удалить ◆',
-                            danger: true,
-                            onTap: _removeSelectedKeyframe,
-                          ),
-                        _CtxChip(
-                          icon: Icons.tune,
-                          label: 'Настройки',
-                          onTap: () => showPhotoSettingsSheet(
-                            context,
-                            ref,
-                            selectedIndex,
+                        Positioned(
+                          top: tracksTopPadding,
+                          left: 0,
+                          right: 0,
+                          height: tracksH,
+                          child: ValueListenableBuilder<double>(
+                            valueListenable: _playheadVN,
+                            builder: (context, ph, _) {
+                              final x =
+                                  _padLeft + ph * _pxPerMs - scrollOffset;
+                              return IgnorePointer(
+                                child: CustomPaint(
+                                  painter: _PlayheadPainter(
+                                    x: x,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                         ),
-                        _CtxChip(
-                          icon: Icons.palette_outlined,
-                          label: 'Фильтр',
-                          onTap: () =>
-                              showEffectsSheet(context, ref, [selectedIndex]),
-                        ),
-                        _CtxChip(
-                          icon: Icons.swap_horiz,
-                          label: 'Переход',
-                          onTap: () => showTransitionsSheet(
-                            context,
-                            ref,
-                            [selectedIndex],
-                          ),
-                        ),
-                        _CtxChip(
-                          icon: Icons.motion_photos_on,
-                          label: 'Движение',
-                          onTap: () => showLiveMotionSheet(context, ref),
-                        ),
-                        _CtxChip(
-                          icon: Icons.layers_outlined,
-                          label: 'Оверлей',
-                          onTap: () => showFrameOverlayPicker(
-                            context,
-                            ref,
-                            [selectedIndex],
-                            () {},
-                          ),
-                        ),
-                        _CtxChip(
-                          icon: Icons.crop,
-                          label: 'Кроп',
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => CropEditorScreen(
-                                photoIndex: selectedIndex,
+                        ValueListenableBuilder<double>(
+                          valueListenable: _playheadVN,
+                          builder: (context, ph, _) {
+                            final x =
+                                _padLeft + ph * _pxPerMs - scrollOffset;
+                            return Positioned(
+                              top: 0,
+                              left: x - 18,
+                              child: _PlayheadHandle(
+                                onDrag: (dx) {
+                                  final next = (ph + dx / _pxPerMs)
+                                      .clamp(0.0, totalMs)
+                                      .toDouble();
+                                  final now =
+                                      DateTime.now().millisecondsSinceEpoch;
+                                  if (now - _lastPlayheadVNUpdate >= 16) {
+                                    _lastPlayheadVNUpdate = now;
+                                    _playheadVN.value = next;
+                                  }
+                                },
+                                onDragEnd: () {
+                                  ref
+                                      .read(playheadMsProvider.notifier)
+                                      .state = _playheadVN.value;
+                                  _lastPlayheadVNUpdate = 0;
+                                },
                               ),
+                            );
+                          },
+                        ),
+                        Positioned(
+                          top: tracksTopPadding,
+                          left: 0,
+                          height: tracksH,
+                          child: Container(
+                            width: _padLeft,
+                            color: const Color(0xFF16181A).withOpacity(0.85),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                SizedBox(
+                                  height: vH,
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.videocam_outlined,
+                                      size: 16,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(
+                                  height: aH,
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.music_note,
+                                      size: 16,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(
+                                  height: tH,
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.text_fields,
+                                      size: 16,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                        _CtxChip(
-                          icon: Icons.content_copy,
-                          label: 'Дубль',
-                          onTap: () {
-                            ref
-                                .read(currentProjectProvider.notifier)
-                                .duplicatePhoto(selectedIndex);
-                            HapticFeedback.lightImpact();
-                          },
-                        ),
-                        _CtxChip(
-                          icon: Icons.content_cut,
-                          label: 'Разделить',
-                          onTap: _splitAtPlayhead,
-                        ),
-                        _CtxChip(
-                          icon: Icons.delete_outline,
-                          label: 'Удалить',
-                          danger: true,
-                          onTap: () {
-                            ref
-                                .read(currentProjectProvider.notifier)
-                                .removePhoto(selectedIndex);
-                            HapticFeedback.lightImpact();
-                          },
-                        ),
-                      ],
-              ),
-            ),
-          Container(
-            color: AppColors.surface,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: SafeArea(
-              top: false,
-              child: isLandscape
-                  ? Row(
-                      children: [
-                        _TransportButton(
-                          icon: Icons.skip_previous,
-                          onTap: () {
-                            ref.read(isPlayingProvider.notifier).state = false;
-                            ref.read(playheadMsProvider.notifier).state = 0;
-                            if (_scroll.hasClients) _scroll.jumpTo(0);
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        _TransportButton(
-                          icon: Icons.chevron_left,
-                          onTap: () => _stepFrame(-1),
-                        ),
-                        const SizedBox(width: 6),
-                        _TransportButton(
-                          icon: isPlaying ? Icons.pause : Icons.play_arrow,
-                          accent: true,
-                          onTap: () => togglePlayback(ref),
-                        ),
-                        const SizedBox(width: 6),
-                        _TransportButton(
-                          icon: Icons.chevron_right,
-                          onTap: () => _stepFrame(1),
-                        ),
-                        const SizedBox(width: 6),
-                        _TransportButton(
-                          icon: Icons.skip_next,
-                          onTap: () {
-                            ref.read(isPlayingProvider.notifier).state = false;
-                            ref.read(playheadMsProvider.notifier).state =
-                                totalMs;
-                            if (_scroll.hasClients) {
-                              _scroll.jumpTo(_scroll.position.maxScrollExtent);
-                            }
-                          },
-                        ),
-                        const SizedBox(width: 12),
-                        _playheadTimeLabel(totalMs),
-                        const Spacer(),
-                        IconButton(
-                          icon: Icon(
-                            Icons.graphic_eq,
-                            size: 20,
-                            color: _showBeats
-                                ? AppColors.primary
-                                : AppColors.textMuted,
-                          ),
-                          tooltip:
-                              _showBeats ? 'Скрыть биты' : 'Показать биты',
-                          onPressed: () =>
-                              setState(() => _showBeats = !_showBeats),
-                        ),
-                        const Icon(
-                          Icons.zoom_out,
-                          size: 18,
-                          color: AppColors.textMuted,
-                        ),
-                        SizedBox(
-                          width: 150,
-                          child: Slider(
-                            value: _sliderValue,
-                            min: 0.0,
-                            max: 1.0,
-                            activeColor: AppColors.primary,
-                            inactiveColor: AppColors.surfaceLight,
-                            onChanged: (v) =>
-                                setState(() => _sliderValue = v),
-                          ),
-                        ),
-                        const Icon(
-                          Icons.zoom_in,
-                          size: 18,
-                          color: AppColors.textMuted,
-                        ),
-                      ],
-                    )
-                  : Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            _TransportButton(
-                              icon: Icons.skip_previous,
-                              onTap: () {
-                                ref
-                                    .read(isPlayingProvider.notifier)
-                                    .state = false;
-                                ref.read(playheadMsProvider.notifier).state =
-                                    0;
-                                if (_scroll.hasClients) _scroll.jumpTo(0);
-                              },
-                            ),
-                            const SizedBox(width: 6),
-                            _TransportButton(
-                              icon: Icons.chevron_left,
-                              onTap: () => _stepFrame(-1),
-                            ),
-                            const SizedBox(width: 6),
-                            _TransportButton(
-                              icon:
-                                  isPlaying ? Icons.pause : Icons.play_arrow,
-                              accent: true,
-                              onTap: () => togglePlayback(ref),
-                            ),
-                            const SizedBox(width: 6),
-                            _TransportButton(
-                              icon: Icons.chevron_right,
-                              onTap: () => _stepFrame(1),
-                            ),
-                            const SizedBox(width: 6),
-                            _TransportButton(
-                              icon: Icons.skip_next,
-                              onTap: () {
-                                ref
-                                    .read(isPlayingProvider.notifier)
-                                    .state = false;
-                                ref.read(playheadMsProvider.notifier).state =
-                                    totalMs;
-                                if (_scroll.hasClients) {
-                                  _scroll.jumpTo(
-                                    _scroll.position.maxScrollExtent,
-                                  );
-                                }
-                              },
-                            ),
-                            const SizedBox(width: 12),
-                            _playheadTimeLabel(totalMs),
-                            const Spacer(),
-                            IconButton(
-                              icon: Icon(
-                                Icons.graphic_eq,
-                                size: 20,
-                                color: _showBeats
-                                    ? AppColors.primary
-                                    : AppColors.textMuted,
-                              ),
-                              tooltip:
-                                  _showBeats ? 'Скрыть биты' : 'Показать биты',
-                              onPressed: () =>
-                                  setState(() => _showBeats = !_showBeats),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.zoom_out,
-                              size: 18,
-                              color: AppColors.textMuted,
-                            ),
-                            Expanded(
-                              child: Slider(
-                                value: _sliderValue,
-                                min: 0.0,
-                                max: 1.0,
-                                activeColor: AppColors.primary,
-                                inactiveColor: AppColors.surfaceLight,
-                                onChanged: (v) =>
-                                    setState(() => _sliderValue = v),
-                              ),
-                            ),
-                            const Icon(
-                              Icons.zoom_in,
-                              size: 18,
-                              color: AppColors.textMuted,
-                            ),
-                          ],
                         ),
                       ],
                     ),
+                  ),
+                ],
+              ),
+
+            if (textMode || photos.isNotEmpty)
+              Container(
+                color: AppColors.surface,
+                height: isLandscape ? 40 : 46,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  children: textMode
+                      ? [
+                          _CtxChip(
+                            icon: Icons.edit_outlined,
+                            label: 'Редактор',
+                            onTap: () => showTextManagerSheet(context, ref),
+                          ),
+                          _CtxChip(
+                            icon: Icons.content_copy,
+                            label: 'Дубль',
+                            onTap: () {
+                              ref
+                                  .read(currentProjectProvider.notifier)
+                                  .duplicateText(selectedText!);
+                              HapticFeedback.lightImpact();
+                            },
+                          ),
+                          _CtxChip(
+                            icon: Icons.delete_outline,
+                            label: 'Удалить',
+                            danger: true,
+                            onTap: () {
+                              ref
+                                  .read(currentProjectProvider.notifier)
+                                  .removeText(selectedText!);
+                              ref
+                                  .read(selectedTextIndexProvider.notifier)
+                                  .state = null;
+                              HapticFeedback.lightImpact();
+                            },
+                          ),
+                        ]
+                      : [
+                          _CtxChip(
+                            icon: Icons.diamond_outlined,
+                            label: '◆ Кейфрейм',
+                            onTap: _addKeyframeAtPlayhead,
+                          ),
+                          if (ref.watch(selectedKeyframeProvider) != null)
+                            _CtxChip(
+                              icon: Icons.diamond_outlined,
+                              label: 'Удалить ◆',
+                              danger: true,
+                              onTap: _removeSelectedKeyframe,
+                            ),
+                          _CtxChip(
+                            icon: Icons.tune,
+                            label: 'Настройки',
+                            onTap: () => showPhotoSettingsSheet(
+                              context,
+                              ref,
+                              selectedIndex,
+                            ),
+                          ),
+                          _CtxChip(
+                            icon: Icons.palette_outlined,
+                            label: 'Фильтр',
+                            onTap: () =>
+                                showEffectsSheet(context, ref, [selectedIndex]),
+                          ),
+                          _CtxChip(
+                            icon: Icons.swap_horiz,
+                            label: 'Переход',
+                            onTap: () => showTransitionsSheet(
+                              context,
+                              ref,
+                              [selectedIndex],
+                            ),
+                          ),
+                          _CtxChip(
+                            icon: Icons.motion_photos_on,
+                            label: 'Движение',
+                            onTap: () => showLiveMotionSheet(context, ref),
+                          ),
+                          _CtxChip(
+                            icon: Icons.layers_outlined,
+                            label: 'Оверлей',
+                            onTap: () => showFrameOverlayPicker(
+                              context,
+                              ref,
+                              [selectedIndex],
+                              () {},
+                            ),
+                          ),
+                          _CtxChip(
+                            icon: Icons.crop,
+                            label: 'Кроп',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => CropEditorScreen(
+                                  photoIndex: selectedIndex,
+                                ),
+                              ),
+                            ),
+                          ),
+                          _CtxChip(
+                            icon: Icons.content_copy,
+                            label: 'Дубль',
+                            onTap: () {
+                              ref
+                                  .read(currentProjectProvider.notifier)
+                                  .duplicatePhoto(selectedIndex);
+                              HapticFeedback.lightImpact();
+                            },
+                          ),
+                          _CtxChip(
+                            icon: Icons.content_cut,
+                            label: 'Разделить',
+                            onTap: _splitAtPlayhead,
+                          ),
+                          _CtxChip(
+                            icon: Icons.delete_outline,
+                            label: 'Удалить',
+                            danger: true,
+                            onTap: () {
+                              ref
+                                  .read(currentProjectProvider.notifier)
+                                  .removePhoto(selectedIndex);
+                              HapticFeedback.lightImpact();
+                            },
+                          ),
+                        ],
+                ),
+              ),
+
+            Container(
+              color: AppColors.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: SafeArea(
+                top: false,
+                child: isLandscape
+                    ? Row(
+                        children: [
+                          _TransportButton(
+                            icon: Icons.skip_previous,
+                            onTap: () {
+                              ref.read(isPlayingProvider.notifier).state =
+                                  false;
+                              ref.read(playheadMsProvider.notifier).state = 0;
+                              if (_scroll.hasClients) _scroll.jumpTo(0);
+                            },
+                          ),
+                          const SizedBox(width: 6),
+                          _TransportButton(
+                            icon: Icons.chevron_left,
+                            onTap: () => _stepFrame(-1),
+                          ),
+                          const SizedBox(width: 6),
+                          _TransportButton(
+                            icon:
+                                isPlaying ? Icons.pause : Icons.play_arrow,
+                            accent: true,
+                            onTap: () => togglePlayback(ref),
+                          ),
+                          const SizedBox(width: 6),
+                          _TransportButton(
+                            icon: Icons.chevron_right,
+                            onTap: () => _stepFrame(1),
+                          ),
+                          const SizedBox(width: 6),
+                          _TransportButton(
+                            icon: Icons.skip_next,
+                            onTap: () {
+                              ref.read(isPlayingProvider.notifier).state =
+                                  false;
+                              ref.read(playheadMsProvider.notifier).state =
+                                  totalMs;
+                              if (_scroll.hasClients) {
+                                _scroll.jumpTo(
+                                  _scroll.position.maxScrollExtent,
+                                );
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 12),
+                          _playheadTimeLabel(totalMs),
+                          const Spacer(),
+                          IconButton(
+                            icon: Icon(
+                              Icons.graphic_eq,
+                              size: 20,
+                              color: _showBeats
+                                  ? AppColors.primary
+                                  : AppColors.textMuted,
+                            ),
+                            tooltip:
+                                _showBeats ? 'Скрыть биты' : 'Показать биты',
+                            onPressed: () =>
+                                setState(() => _showBeats = !_showBeats),
+                          ),
+                          const Icon(
+                            Icons.zoom_out,
+                            size: 18,
+                            color: AppColors.textMuted,
+                          ),
+                          SizedBox(
+                            width: 150,
+                            child: Slider(
+                              value: _sliderValue,
+                              min: 0.0,
+                              max: 1.0,
+                              activeColor: AppColors.primary,
+                              inactiveColor: AppColors.surfaceLight,
+                              onChanged: (v) =>
+                                  setState(() => _sliderValue = v),
+                            ),
+                          ),
+                          const Icon(
+                            Icons.zoom_in,
+                            size: 18,
+                            color: AppColors.textMuted,
+                          ),
+                        ],
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              _TransportButton(
+                                icon: Icons.skip_previous,
+                                onTap: () {
+                                  ref
+                                      .read(isPlayingProvider.notifier)
+                                      .state = false;
+                                  ref.read(playheadMsProvider.notifier).state =
+                                      0;
+                                  if (_scroll.hasClients) _scroll.jumpTo(0);
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                              _TransportButton(
+                                icon: Icons.chevron_left,
+                                onTap: () => _stepFrame(-1),
+                              ),
+                              const SizedBox(width: 6),
+                              _TransportButton(
+                                icon: isPlaying
+                                    ? Icons.pause
+                                    : Icons.play_arrow,
+                                accent: true,
+                                onTap: () => togglePlayback(ref),
+                              ),
+                              const SizedBox(width: 6),
+                              _TransportButton(
+                                icon: Icons.chevron_right,
+                                onTap: () => _stepFrame(1),
+                              ),
+                              const SizedBox(width: 6),
+                              _TransportButton(
+                                icon: Icons.skip_next,
+                                onTap: () {
+                                  ref
+                                      .read(isPlayingProvider.notifier)
+                                      .state = false;
+                                  ref.read(playheadMsProvider.notifier).state =
+                                      totalMs;
+                                  if (_scroll.hasClients) {
+                                    _scroll.jumpTo(
+                                      _scroll.position.maxScrollExtent,
+                                    );
+                                  }
+                                },
+                              ),
+                              const SizedBox(width: 12),
+                              _playheadTimeLabel(totalMs),
+                              const Spacer(),
+                              IconButton(
+                                icon: Icon(
+                                  Icons.graphic_eq,
+                                  size: 20,
+                                  color: _showBeats
+                                      ? AppColors.primary
+                                      : AppColors.textMuted,
+                                ),
+                                tooltip: _showBeats
+                                    ? 'Скрыть биты'
+                                    : 'Показать биты',
+                                onPressed: () =>
+                                    setState(() => _showBeats = !_showBeats),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.zoom_out,
+                                size: 18,
+                                color: AppColors.textMuted,
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  value: _sliderValue,
+                                  min: 0.0,
+                                  max: 1.0,
+                                  activeColor: AppColors.primary,
+                                  inactiveColor: AppColors.surfaceLight,
+                                  onChanged: (v) =>
+                                      setState(() => _sliderValue = v),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.zoom_in,
+                                size: 18,
+                                color: AppColors.textMuted,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
