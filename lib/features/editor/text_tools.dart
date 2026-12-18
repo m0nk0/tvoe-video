@@ -1,8 +1,10 @@
 
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+
 import '../../core/theme/colors.dart';
 import '../../data/models/photo_layer.dart';
 import '../../data/models/text_layer.dart';
@@ -30,33 +32,50 @@ int frameIndexForMs(List<PhotoLayer> photos, int ms) {
 }
 
 List<int> visibleTextIndices(VideoProject project, int frameIndex) {
-  if (project.photos.isEmpty || frameIndex >= project.photos.length) return [];
+  if (project.photos.isEmpty || frameIndex >= project.photos.length) {
+    return [];
+  }
+
   final start = frameStartMs(project.photos, frameIndex);
   final end = start + project.photos[frameIndex].durationMilliseconds;
+
   final result = <int>[];
+
   for (int i = 0; i < project.texts.length; i++) {
     final t = project.texts[i];
-    if (t.startTimeMilliseconds < end && t.endTimeMilliseconds > start) {
+
+    if (t.startTimeMilliseconds < end &&
+        t.endTimeMilliseconds > start) {
       result.add(i);
     }
   }
+
   return result;
 }
 
-/// Список виджет-оверлеев текста для превью
+/// Список виджет-оверлеев текста для превью.
+///
+/// exportHeight — фактическая высота экспортируемого кадра.
+/// Если null, используется прежний масштаб текста.
 List<Widget> buildTextOverlays(
   VideoProject project,
   int frameIndex, {
   bool isEditing = false,
   Function(int index, double x, double y)? onPositionChanged,
+  double? exportHeight,
 }) {
   return visibleTextIndices(project, frameIndex)
-      .map((i) => TextOverlayWidget(
-            text: project.texts[i],
-            frameIndex: frameIndex,
-            isEditing: isEditing,
-            onPositionChanged: (x, y) => onPositionChanged?.call(i, x, y),
-          ))
+      .map(
+        (i) => TextOverlayWidget(
+          text: project.texts[i],
+          frameIndex: frameIndex,
+          isEditing: isEditing,
+          exportHeight: exportHeight,
+          onPositionChanged: (x, y) {
+            onPositionChanged?.call(i, x, y);
+          },
+        ),
+      )
       .toList();
 }
 
@@ -67,12 +86,15 @@ class TextOverlayWidget extends StatefulWidget {
   final TextLayer text;
   final int frameIndex;
   final bool isEditing;
+  final double? exportHeight;
   final Function(double x, double y)? onPositionChanged;
 
   const TextOverlayWidget({
+    super.key,
     required this.text,
     required this.frameIndex,
     this.isEditing = false,
+    this.exportHeight,
     this.onPositionChanged,
   });
 
@@ -94,6 +116,7 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
   @override
   void didUpdateWidget(covariant TextOverlayWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+
     if (oldWidget.text != widget.text) {
       _currentX = widget.text.positionX;
       _currentY = widget.text.positionY;
@@ -102,87 +125,150 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox.expand(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onPanUpdate: widget.isEditing
-            ? (details) {
-                final size = context.size;
-                if (size == null) return;
-                setState(() {
-                  _currentX =
-                      (_currentX + details.delta.dx / size.width).clamp(0.0, 1.0);
-                  _currentY =
-                      (_currentY + details.delta.dy / size.height).clamp(0.0, 1.0);
-                });
-                widget.onPositionChanged?.call(_currentX, _currentY);
-              }
-            : null,
-        child: Align(
-          alignment: Alignment(_currentX * 2 - 1, _currentY * 2 - 1),
-          child: TweenAnimationBuilder<double>(
-            key: ValueKey(
-                '${widget.text.text}_${widget.text.startTimeMilliseconds}_${widget.frameIndex}'),
-            tween: Tween(begin: 0.0, end: 1.0),
-            duration: const Duration(milliseconds: 600),
-            curve: Curves.easeOut,
-            builder: (context, t, _) {
-              Widget content = _buildContent(t);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final previewSize = constraints.biggest;
+        final previewHeight = previewSize.height;
 
-              if (widget.isEditing) {
-                content = Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.yellow, width: 2),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: content,
-                );
-              }
+        // По умолчанию сохраняем прежний размер текста.
+        double fontScale = 1.0;
 
-              switch (widget.text.animation) {
-                case AnimationType.none:
-                  return content;
-                case AnimationType.fadeIn:
-                  return Opacity(opacity: t.clamp(0.0, 1.0), child: content);
-                case AnimationType.slideUp:
-                  return Transform.translate(
-                    offset: Offset(0, (1 - t) * 40),
-                    child: Opacity(opacity: t.clamp(0.0, 1.0), child: content),
-                  );
-                case AnimationType.slideDown:
-                  return Transform.translate(
-                    offset: Offset(0, -(1 - t) * 40),
-                    child: Opacity(opacity: t.clamp(0.0, 1.0), child: content),
-                  );
-                case AnimationType.typewriter:
-                  return content;
-              }
-            },
+        // Повторяем формулу масштабирования ExportService:
+        // exportFontScale = clamp(exportHeight / 600, 0.8, 3.0)
+        //
+        // Затем переводим экспортный размер шрифта
+        // в логические пиксели текущего превью.
+        if (widget.exportHeight != null &&
+            widget.exportHeight!.isFinite &&
+            widget.exportHeight! > 0 &&
+            previewHeight.isFinite &&
+            previewHeight > 0) {
+          final exportFontScale =
+              (widget.exportHeight! / 600.0).clamp(0.8, 3.0);
+
+          fontScale =
+              exportFontScale * previewHeight / widget.exportHeight!;
+        }
+
+        return SizedBox.expand(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanUpdate: widget.isEditing
+                ? (details) {
+                    if (previewSize.width <= 0 ||
+                        previewSize.height <= 0) {
+                      return;
+                    }
+
+                    setState(() {
+                      _currentX = (
+                        _currentX + details.delta.dx / previewSize.width
+                      ).clamp(0.0, 1.0);
+
+                      _currentY = (
+                        _currentY + details.delta.dy / previewSize.height
+                      ).clamp(0.0, 1.0);
+                    });
+
+                    widget.onPositionChanged?.call(
+                      _currentX,
+                      _currentY,
+                    );
+                  }
+                : null,
+            child: Align(
+              alignment: Alignment(
+                _currentX * 2 - 1,
+                _currentY * 2 - 1,
+              ),
+              child: TweenAnimationBuilder<double>(
+                key: ValueKey(
+                  '${widget.text.text}_${widget.text.startTimeMilliseconds}_${widget.frameIndex}',
+                ),
+                tween: Tween(begin: 0.0, end: 1.0),
+                duration: const Duration(milliseconds: 600),
+                curve: Curves.easeOut,
+                builder: (context, t, _) {
+                  Widget content = _buildContent(t, fontScale);
+
+                  if (widget.isEditing) {
+                    content = Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: Colors.yellow,
+                          width: 2,
+                        ),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: content,
+                    );
+                  }
+
+                  switch (widget.text.animation) {
+                    case AnimationType.none:
+                      return content;
+
+                    case AnimationType.fadeIn:
+                      return Opacity(
+                        opacity: t.clamp(0.0, 1.0),
+                        child: content,
+                      );
+
+                    case AnimationType.slideUp:
+                      return Transform.translate(
+                        offset: Offset(0, (1 - t) * 40),
+                        child: Opacity(
+                          opacity: t.clamp(0.0, 1.0),
+                          child: content,
+                        ),
+                      );
+
+                    case AnimationType.slideDown:
+                      return Transform.translate(
+                        offset: Offset(0, -(1 - t) * 40),
+                        child: Opacity(
+                          opacity: t.clamp(0.0, 1.0),
+                          child: content,
+                        ),
+                      );
+
+                    case AnimationType.typewriter:
+                      return content;
+                  }
+                },
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildContent(double t) {
+  Widget _buildContent(double t, double fontScale) {
     final color = Color(widget.text.colorValue);
     final isTitle = widget.text.fontFamily == 'Unbounded';
+
     final shownText = widget.text.animation == AnimationType.typewriter
         ? widget.text.text.substring(
-            0, (widget.text.text.length * t.clamp(0.0, 1.0)).round())
+            0,
+            (widget.text.text.length * t.clamp(0.0, 1.0)).round(),
+          )
         : widget.text.text;
 
     final textStyle = isTitle
         ? GoogleFonts.unbounded(
-            fontSize: widget.text.fontSize,
+            fontSize: widget.text.fontSize * fontScale,
             fontWeight: FontWeight.w800,
             color: color,
             shadows: [
-              Shadow(color: Colors.black.withOpacity(0.7), blurRadius: 8),
+              Shadow(
+                color: Colors.black.withOpacity(0.7),
+                blurRadius: 8 * fontScale,
+              ),
             ],
           )
         : GoogleFonts.manrope(
-            fontSize: widget.text.fontSize,
+            fontSize: widget.text.fontSize * fontScale,
             fontWeight: FontWeight.w600,
             color: color,
           );
@@ -190,7 +276,11 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
     if (isTitle) {
       return Padding(
         padding: const EdgeInsets.all(16),
-        child: Text(shownText, textAlign: TextAlign.center, style: textStyle),
+        child: Text(
+          shownText,
+          textAlign: TextAlign.center,
+          style: textStyle,
+        ),
       );
     }
 
@@ -201,8 +291,14 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
         textAlign: TextAlign.center,
         style: textStyle.copyWith(
           shadows: [
-            Shadow(color: Colors.black.withOpacity(0.85), blurRadius: 6),
-            Shadow(color: Colors.black.withOpacity(0.5), blurRadius: 2),
+            Shadow(
+              color: Colors.black.withOpacity(0.85),
+              blurRadius: 6 * fontScale,
+            ),
+            Shadow(
+              color: Colors.black.withOpacity(0.5),
+              blurRadius: 2 * fontScale,
+            ),
           ],
         ),
       ),
@@ -215,6 +311,7 @@ class _TextOverlayWidgetState extends State<TextOverlayWidget> {
 // ==========================================
 void showTextManagerSheet(BuildContext context, WidgetRef ref) {
   final project = ref.read(currentProjectProvider);
+
   if (project.photos.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -231,10 +328,14 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
     backgroundColor: AppColors.surface,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(20),
+      ),
     ),
     builder: (sheetContext) {
-      final systemBottomInset = MediaQuery.of(sheetContext).padding.bottom;
+      final systemBottomInset =
+          MediaQuery.of(sheetContext).padding.bottom;
+
       return SafeArea(
         top: false,
         minimum: EdgeInsets.only(bottom: systemBottomInset),
@@ -242,6 +343,7 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
           builder: (sheetContext, setSheetState) {
             final texts = ref.read(currentProjectProvider).texts;
             final photos = ref.read(currentProjectProvider).photos;
+
             return SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
               child: Column(
@@ -282,14 +384,18 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                   else
                     ...List.generate(texts.length, (index) {
                       final t = texts[index];
-                      final frame =
-                          frameIndexForMs(photos, t.startTimeMilliseconds);
+                      final frame = frameIndexForMs(
+                        photos,
+                        t.startTimeMilliseconds,
+                      );
                       final isTitle = t.fontFamily == 'Unbounded';
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.surfaceLight,
                           borderRadius: BorderRadius.circular(12),
@@ -300,14 +406,17 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                         child: Row(
                           children: [
                             Icon(
-                              isTitle ? Icons.title : Icons.subtitles_outlined,
+                              isTitle
+                                  ? Icons.title
+                                  : Icons.subtitles_outlined,
                               color: AppColors.primary,
                               size: 20,
                             ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     t.text,
@@ -337,7 +446,11 @@ void showTextManagerSheet(BuildContext context, WidgetRef ref) {
                               ),
                               onPressed: () {
                                 Navigator.pop(sheetContext);
-                                showTextEditorDialog(context, ref, index);
+                                showTextEditorDialog(
+                                  context,
+                                  ref,
+                                  index,
+                                );
                               },
                             ),
                             IconButton(
@@ -431,7 +544,8 @@ class _DraggableTextEditor extends StatefulWidget {
   });
 
   @override
-  State<_DraggableTextEditor> createState() => _DraggableTextEditorState();
+  State<_DraggableTextEditor> createState() =>
+      _DraggableTextEditorState();
 }
 
 class _DraggableTextEditorState extends State<_DraggableTextEditor> {
@@ -464,16 +578,21 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
     super.initState();
 
     final project = widget.ref.read(currentProjectProvider);
+
     final existing = widget.editIndex != null &&
             widget.editIndex! < project.texts.length
         ? project.texts[widget.editIndex!]
         : null;
 
-    _controller = TextEditingController(text: existing?.text ?? '');
+    _controller = TextEditingController(
+      text: existing?.text ?? '',
+    );
+
     _style = existing?.fontFamily ?? 'Unbounded';
     _animation = existing?.animation ?? AnimationType.fadeIn;
     _colorValue = existing?.colorValue ?? 0xFFFFFFFF;
-    _fontSize = existing?.fontSize ?? (_style == 'Unbounded' ? 28.0 : 16.0);
+    _fontSize = existing?.fontSize ??
+        (_style == 'Unbounded' ? 28.0 : 16.0);
     _positionX = existing?.positionX ?? 0.5;
   }
 
@@ -488,6 +607,7 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
   /// используется весь экран.
   Rect _resolveBounds(BuildContext context) {
     final screenSize = MediaQuery.of(context).size;
+
     final fallback = Rect.fromLTWH(
       0,
       0,
@@ -499,7 +619,8 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
     if (boundsContext == null) return fallback;
 
     final boundsObject = boundsContext.findRenderObject();
-    final overlayObject = Overlay.of(context).context.findRenderObject();
+    final overlayObject =
+        Overlay.of(context).context.findRenderObject();
 
     if (boundsObject is! RenderBox ||
         overlayObject is! RenderBox ||
@@ -518,14 +639,16 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
 
   /// Перемещение панели с ограничением её границами превью.
   void _movePanel(Offset delta, Rect bounds) {
-    final panelObject = _panelKey.currentContext?.findRenderObject();
+    final panelObject =
+        _panelKey.currentContext?.findRenderObject();
 
-    final panelSize = panelObject is RenderBox && panelObject.hasSize
-        ? panelObject.size
-        : Size(
-            math.min(360.0, math.max(1.0, bounds.width - 16)),
-            math.min(200.0, math.max(1.0, bounds.height - 16)),
-          );
+    final panelSize =
+        panelObject is RenderBox && panelObject.hasSize
+            ? panelObject.size
+            : Size(
+                math.min(360.0, math.max(1.0, bounds.width - 16)),
+                math.min(200.0, math.max(1.0, bounds.height - 16)),
+              );
 
     final maxX = math.max(0.0, bounds.width - panelSize.width);
     final maxY = math.max(0.0, bounds.height - panelSize.height);
@@ -547,13 +670,16 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
     }
 
     final photos = widget.ref.read(currentProjectProvider).photos;
+
     final frameIndex = widget.ref
         .read(selectedPhotoIndexProvider)
         .clamp(0, photos.isEmpty ? 0 : photos.length - 1);
 
-    int start, end;
+    int start;
+    int end;
 
     final project = widget.ref.read(currentProjectProvider);
+
     final existing = widget.editIndex != null &&
             widget.editIndex! < project.texts.length
         ? project.texts[widget.editIndex!]
@@ -565,7 +691,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
     } else {
       start = photos.isEmpty ? 0 : frameStartMs(photos, frameIndex);
       end = start +
-          (photos.isEmpty ? 3000 : photos[frameIndex].durationMilliseconds);
+          (photos.isEmpty
+              ? 3000
+              : photos[frameIndex].durationMilliseconds);
     }
 
     final layer = TextLayer(
@@ -585,7 +713,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
           .read(currentProjectProvider.notifier)
           .updateText(widget.editIndex!, layer);
     } else {
-      widget.ref.read(currentProjectProvider.notifier).addText(layer);
+      widget.ref
+          .read(currentProjectProvider.notifier)
+          .addText(layer);
     }
 
     widget.ref.read(selectedTextIndexProvider.notifier).state = null;
@@ -611,7 +741,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
         child: Container(
           key: _panelKey,
           width: panelW,
-          constraints: BoxConstraints(maxHeight: maxPanelHeight),
+          constraints: BoxConstraints(
+            maxHeight: maxPanelHeight,
+          ),
           decoration: BoxDecoration(
             color: AppColors.surface,
             borderRadius: BorderRadius.circular(16),
@@ -717,18 +849,26 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                       Wrap(
                         spacing: 8,
                         children: [
-                          _chip('Заголовок', _style == 'Unbounded', () {
-                            setState(() {
-                              _style = 'Unbounded';
-                              _fontSize = 28.0;
-                            });
-                          }),
-                          _chip('Субтитры', _style == 'Manrope', () {
-                            setState(() {
-                              _style = 'Manrope';
-                              _fontSize = 16.0;
-                            });
-                          }),
+                          _chip(
+                            'Заголовок',
+                            _style == 'Unbounded',
+                            () {
+                              setState(() {
+                                _style = 'Unbounded';
+                                _fontSize = 28.0;
+                              });
+                            },
+                          ),
+                          _chip(
+                            'Субтитры',
+                            _style == 'Manrope',
+                            () {
+                              setState(() {
+                                _style = 'Manrope';
+                                _fontSize = 16.0;
+                              });
+                            },
+                          ),
                         ],
                       ),
                       const SizedBox(height: 12),
@@ -767,8 +907,11 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                         runSpacing: 10,
                         children: _swatches.map((v) {
                           final sel = _colorValue == v;
+
                           return GestureDetector(
-                            onTap: () => setState(() => _colorValue = v),
+                            onTap: () {
+                              setState(() => _colorValue = v);
+                            },
                             child: Container(
                               width: 34,
                               height: 34,
@@ -788,7 +931,8 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                       ),
                       const SizedBox(height: 12),
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        mainAxisAlignment:
+                            MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
                             'Размер шрифта',
@@ -809,7 +953,8 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                       SliderTheme(
                         data: SliderThemeData(
                           trackHeight: 3,
-                          thumbShape: const RoundSliderThumbShape(
+                          thumbShape:
+                              const RoundSliderThumbShape(
                             enabledThumbRadius: 7,
                           ),
                           activeTrackColor: AppColors.primary,
@@ -821,8 +966,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                           min: 12,
                           max: 72,
                           divisions: 60,
-                          onChanged: (v) =>
-                              setState(() => _fontSize = v),
+                          onChanged: (v) {
+                            setState(() => _fontSize = v);
+                          },
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -840,7 +986,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                             child: _chip(
                               'Лево',
                               _positionX == 0.25,
-                              () => setState(() => _positionX = 0.25),
+                              () {
+                                setState(() => _positionX = 0.25);
+                              },
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -848,7 +996,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                             child: _chip(
                               'Центр',
                               _positionX == 0.5,
-                              () => setState(() => _positionX = 0.5),
+                              () {
+                                setState(() => _positionX = 0.5);
+                              },
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -856,7 +1006,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                             child: _chip(
                               'Право',
                               _positionX == 0.75,
-                              () => setState(() => _positionX = 0.75),
+                              () {
+                                setState(() => _positionX = 0.75);
+                              },
                             ),
                           ),
                         ],
@@ -877,7 +1029,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                           side: BorderSide(
                             color: AppColors.primary.withValues(alpha: 0.3),
                           ),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                          ),
                         ),
                         child: Text(
                           'Отмена',
@@ -895,7 +1049,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primary,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -919,13 +1075,22 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
     );
   }
 
-  Widget _chip(String label, bool selected, VoidCallback onTap) {
+  Widget _chip(
+    String label,
+    bool selected,
+    VoidCallback onTap,
+  ) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 8,
+        ),
         decoration: BoxDecoration(
-          color: selected ? AppColors.primary : AppColors.surfaceLight,
+          color: selected
+              ? AppColors.primary
+              : AppColors.surfaceLight,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: selected
@@ -938,7 +1103,9 @@ class _DraggableTextEditorState extends State<_DraggableTextEditor> {
           style: GoogleFonts.manrope(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: selected ? Colors.white : AppColors.textSecondary,
+            color: selected
+                ? Colors.white
+                : AppColors.textSecondary,
           ),
         ),
       ),

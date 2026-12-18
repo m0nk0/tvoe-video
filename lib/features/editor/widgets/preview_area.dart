@@ -1,6 +1,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../core/license/license_config.dart';
 import '../../../core/theme/colors.dart';
 import '../../../core/utils/cinematic_render.dart';
 import '../../../core/utils/live_motion.dart';
@@ -24,7 +26,12 @@ import '../text_tools.dart' hide frameIndexForMs;
 import 'transitions_render.dart';
 
 class EditorPreviewArea extends ConsumerStatefulWidget {
-  const EditorPreviewArea({super.key});
+  final bool scaleTextToExport;
+
+  const EditorPreviewArea({
+    super.key,
+    this.scaleTextToExport = false,
+  });
 
   @override
   ConsumerState<EditorPreviewArea> createState() =>
@@ -467,11 +474,24 @@ class _EditorPreviewAreaState extends ConsumerState<EditorPreviewArea>
     final visibleTextIdx =
         _visibleTextIndices(project, playheadMs);
 
+    // Повторяем расчёт фактической высоты экспортного кадра
+    // из ExportService, включая ограничение по тарифу.
+    final maxExportSide = LicenseConfig.maxExportSide;
+    final exportScale = (
+      maxExportSide /
+      math.max(project.format.width, project.format.height)
+    ).clamp(0.0, 1.0);
+
+    final exportHeight =
+        (project.format.height * exportScale).round().toDouble();
+
     final rawOverlays = buildTextOverlays(
       project,
       safeIndex,
       isEditing: _selText != null,
       onPositionChanged: _updateTextPosition,
+      exportHeight:
+          widget.scaleTextToExport ? exportHeight : null,
     );
 
     final wrappedOverlays = <Widget>[
