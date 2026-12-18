@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <application
-        android:label="tvoe_video_new"
+        android:label="Твой Клип"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -1,7 +1,18 @@
+import java.util.Properties
+import java.io.FileInputStream
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// ✅ НАСТРОЙКА ПОДПИСИ: Безопасная загрузка с проверкой типов
+val keystorePropertiesFile = rootProject.file("key.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        load(FileInputStream(keystorePropertiesFile))
+    }
 }
 
 android {
@@ -23,12 +34,19 @@ android {
         targetSdk = 34
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        
-        // ✅ УБРАНО: ndk { abiFilters } мешает split-per-abi сборке
+    }
+
+    // ✅ КОНФИГУРАЦИЯ ПОДПИСИ RELEASE
+    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties.getProperty("keyAlias", "")
+            keyPassword = keystoreProperties.getProperty("keyPassword", "")
+            storeFile = file(keystoreProperties.getProperty("storeFile", ""))
+            storePassword = keystoreProperties.getProperty("storePassword", "")
+        }
     }
 
     // ✅ ФИКС 2: Современный синтаксис packaging (вместо устаревшего packagingOptions)
-    // Решает конфликт нативных библиотек FFmpeg и Flutter
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -43,14 +61,16 @@ android {
 
     buildTypes {
         release {
-            // ✅ ФИКС 3: Отключаем R8, чтобы он не вырезал нативные классы FFmpeg и VideoEncoder
+            // ✅ ФИКС 3: Отключаем R8 для FFmpeg и VideoEncoder
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
+            
+            // ✅ ВКЛЮЧАЕМ РЕЛИЗНУЮ ПОДПИСЬ
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
-    // ✅ ФИКС 4: Split-per-ABI для облегчённых APK (arm64/armv7/x86_64 отдельно)
+    // ✅ ФИКС 4: Split-per-ABI
     splits {
         abi {
             isEnable = true
@@ -71,7 +91,7 @@ flutter {
     source = "../.."
 }
 
-// ✅ ФИКС 5: Отключаем превращение предупреждений Java в ошибки (лечит just_audio)
+// ✅ ФИКС 5: Отключаем превращение предупреждений Java в ошибки
 tasks.withType<JavaCompile> {
     options.compilerArgs.add("-Xlint:-options")
 }
