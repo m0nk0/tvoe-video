@@ -308,13 +308,13 @@ class _ExportScreenState extends State<ExportScreen> {
     setState(() => _isExporting = true);
     try {
       if (_outputPath!.endsWith('.gif')) {
-        await Gal.putImage(_outputPath!, album: 'Твоё Видео');
+        await Gal.putImage(_outputPath!, album: 'Твой Клип');
       } else {
-        await Gal.putVideo(_outputPath!, album: 'Твоё Видео');
+        await Gal.putVideo(_outputPath!, album: 'Твой Клип');
       }
       if (_coverPath != null) {
         try {
-          await Gal.putImage(_coverPath!, album: 'Твоё Видео');
+          await Gal.putImage(_coverPath!, album: 'Твой Клип');
         } catch (_) {}
       }
       setState(() {
@@ -324,7 +324,7 @@ class _ExportScreenState extends State<ExportScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-              content: Text('✅ Сохранено в галерею (альбом «Твоё Видео»)'),
+              content: Text('✅ Сохранено в галерею (альбом «Твой Клип»)'),
               backgroundColor: Colors.green),
         );
       }
