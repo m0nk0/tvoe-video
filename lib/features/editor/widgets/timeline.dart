@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -8,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/theme/colors.dart';
-import '../../../core/utils/beat_detector.dart';
 import '../../../core/utils/overlay_render.dart';
 import '../../../core/utils/photo_fit.dart';
 import '../../../data/models/photo_layer.dart';
@@ -24,9 +22,10 @@ import '../sheets/photo_settings_sheet.dart';
 // Миниатюры: фильтр → гармонизация → оверлей кадра
 // Long-press меню кадра
 // Кнопка «В конец» = total − 33мс
-// Маркеры битов + тумблер graphic_eq
 // Всплывающий ползунок зума 0.5×–2.5×
 // Исправлено: Overflow всплывающего окна зума
+// Маркеры битов перенесены в Timeline Studio
+// В альбомной ориентации кадры центрируются
 // ==========================================
 
 class EditorTimeline extends ConsumerStatefulWidget {
@@ -48,12 +47,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
   final ScrollController _controller = ScrollController();
 
   bool _scrubbing = false;
-
-  bool _showBeats = true;
-  BeatAnalysis? _beats;
-  String? _lastTrackPath;
-  double _lastDurationMs = 0;
-
   bool _zoomOverlayOpen = false;
 
   static const double _padLeft = 40.0;
@@ -67,55 +60,12 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
     _controller.addListener(() {
       if (mounted) setState(() {});
     });
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadBeats();
-    });
   }
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadBeats() async {
-    final project = ref.read(currentProjectProvider);
-    final track = project.audioTrack;
-
-    if (track == null) {
-      if (!mounted) return;
-
-      setState(() {
-        _beats = null;
-        _lastTrackPath = null;
-      });
-
-      return;
-    }
-
-    final totalMs = project.totalDurationMs.toDouble();
-
-    if (track.filePath == _lastTrackPath &&
-        totalMs == _lastDurationMs) {
-      return;
-    }
-
-    _lastTrackPath = track.filePath;
-    _lastDurationMs = totalMs;
-
-    try {
-      final analysis =
-          await BeatDetector.detectBeats(track.filePath);
-
-      if (mounted) {
-        setState(() => _beats = analysis);
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _beats = null);
-      }
-    }
   }
 
   double _widthOf(PhotoLayer p) =>
@@ -311,14 +261,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
       );
 
       setState(() {});
-    });
-
-    ref.listen(currentProjectProvider, (prev, next) {
-      if (prev?.audioTrack?.filePath !=
-              next.audioTrack?.filePath ||
-          prev?.totalDurationMs != next.totalDurationMs) {
-        _loadBeats();
-      }
     });
 
     final project = ref.watch(currentProjectProvider);
@@ -525,43 +467,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      if (project.audioTrack != null &&
-                          _beats != null)
-                        Tooltip(
-                          message: _showBeats
-                              ? 'Скрыть маркеры битов'
-                              : 'Показать маркеры битов',
-                          child: GestureDetector(
-                            onTap: () => setState(
-                              () => _showBeats = !_showBeats,
-                            ),
-                            child: Container(
-                              width: 40,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: _showBeats
-                                    ? AppColors.primary
-                                    : AppColors.surface,
-                                borderRadius:
-                                    BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: AppColors.primary
-                                      .withValues(alpha: 0.3),
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.graphic_eq,
-                                size: 16,
-                                color: _showBeats
-                                    ? Colors.white
-                                    : AppColors.primary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (project.audioTrack != null &&
-                          _beats != null)
-                        const SizedBox(width: 8),
                       Tooltip(
                         message: 'Масштаб таймлайна',
                         child: GestureDetector(
@@ -648,16 +553,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
                   );
                 },
               ),
-
-              if (_showBeats &&
-                  _beats != null &&
-                  project.audioTrack != null &&
-                  !isSelection)
-                ..._buildBeatMarkers(
-                  project,
-                  totalMs,
-                  offset,
-                ),
 
               if (project.photos.isNotEmpty && !isSelection)
                 Positioned(
@@ -926,63 +821,6 @@ class _EditorTimelineState extends ConsumerState<EditorTimeline> {
       ],
     );
   }
-
-  List<Widget> _buildBeatMarkers(
-    VideoProject project,
-    int totalMs,
-    double offset,
-  ) {
-    if (_beats == null || totalMs <= 0) return [];
-
-    final markers = <Widget>[];
-    final track = project.audioTrack!;
-    final trackStartMs = track.startTime * 1000;
-
-    for (final beatSec in _beats!.beats) {
-      final beatMs = trackStartMs + (beatSec * 1000);
-
-      if (beatMs < 0 || beatMs > totalMs) continue;
-
-      final photos = project.photos;
-
-      double x = _padLeft;
-      double acc = 0;
-
-      for (int i = 0; i < photos.length; i++) {
-        final w = _widthOf(photos[i]);
-        final d =
-            photos[i].durationMilliseconds.toDouble();
-
-        if (beatMs <= acc + d) {
-          final local = beatMs - acc;
-
-          x += d > 0 ? (local / d) * w : 0;
-          break;
-        }
-
-        x += w;
-        acc += d;
-      }
-
-      final screenX = x - offset;
-
-      if (screenX < -50 || screenX > 5000) continue;
-
-      markers.add(
-        Positioned(
-          left: screenX,
-          top: 52,
-          bottom: 48,
-          child: Container(
-            width: 1,
-            color: AppColors.primary.withValues(alpha: 0.4),
-          ),
-        ),
-      );
-    }
-
-    return markers;
-  }
 }
 
 // ==========================================
@@ -1060,6 +898,9 @@ class _TimelineItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+
     return Padding(
       padding: const EdgeInsets.only(right: 4),
       child: GestureDetector(
@@ -1067,6 +908,14 @@ class _TimelineItem extends StatelessWidget {
         onLongPress: onLongPress,
         child: Column(
           mainAxisSize: MainAxisSize.min,
+
+          // В альбомной ориентации кадр и подпись
+          // центрируются по вертикали.
+          // В портретной сохраняется прежнее положение.
+          mainAxisAlignment: isLandscape
+              ? MainAxisAlignment.center
+              : MainAxisAlignment.start,
+
           children: [
             Container(
               width: width,
